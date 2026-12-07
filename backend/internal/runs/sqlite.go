@@ -1,0 +1,79 @@
+package runs
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+func OpenSQLite(dbPath string) (*sql.DB, error) {
+	dir := filepath.Dir(dbPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, fmt.Errorf("create database directory: %w", err)
+	}
+
+	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)", filepath.ToSlash(dbPath))
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite database: %w", err)
+	}
+
+	db.SetMaxOpenConns(1)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("ping sqlite database: %w", err)
+	}
+
+	if err := createTable(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize sqlite tables: %w", err)
+	}
+	return db, nil
+}
+
+func createTable(ctx context.Context, db *sql.DB) error {
+	const schema = `
+	CREATE TABLE IF NOT EXISTS runs (
+		run_id TEXT PRIMARY KEY,
+		goal TEXT NOT NULL,
+		start_url TEXT NOT NULL,
+		status TEXT NOT NULL,
+		session_id TEXT,
+		session_status TEXT,
+		preview_url	TEXT,
+		result TEXT,
+		error  TEXT,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS run_steps (
+		run_id TEXT NOT NULL,
+		step INTEGER NOT NULL,
+		occurred_at  TEXT NOT NULL,
+		action TEXT NOT NULL,
+		status TEXT NOT NULL,
+		summary TEXT,
+		PRIMARY KEY (run_id, step),
+		FOREIGN KEY(run_id) 
+			REFERENCES runs(run_id)
+			ON DELETE CASCADE
+	);
+	`
+
+	_, err := db.ExecContext(ctx, schema)
+	return err
+}
