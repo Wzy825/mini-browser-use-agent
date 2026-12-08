@@ -266,6 +266,9 @@ func (r ActResp) Validate() error {
 		return errors.New("browser: step_no 必须从 1 开始")
 	}
 	if r.Error != nil {
+		if !KnownCode(r.Error.Code) {
+			return fmt.Errorf("browser: 未登记的浏览器错误码 %q", r.Error.Code)
+		}
 		if r.Error.Code == ErrTargetCovered && r.Error.ObscuredBy == nil {
 			return errors.New("browser: target_covered 必须带 obscured_by")
 		}
@@ -281,22 +284,23 @@ func (r ActResp) Validate() error {
 type StepEvent struct {
 	RunID       string        `json:"run_id"`
 	SessionID   string        `json:"session_id"`
-	StepNo      int           `json:"step_no"` // 从 1 开始，失败也带原号
-	Ts          string        `json:"ts"`      // UTC RFC3339
-	Action      Action        `json:"action"`
-	Status      string        `json:"status"`           // ok|failed
-	Change      string        `json:"change,omitempty"` // 失败留空
-	URL         string        `json:"url,omitempty"`
-	Title       string        `json:"title,omitempty"`
+	StepNo      int           `json:"step_no"`
+	OccurredAt  string        `json:"occurred_at"`
+	Action      string        `json:"action"`
+	ElementID   string        `json:"element_id,omitempty"`
+	Change      string        `json:"change"`
+	Target      string        `json:"target,omitempty"`
+	Status      string        `json:"status"`
+	Observation string        `json:"observation,omitempty"`
 	Error       *ActionError  `json:"error,omitempty"`
 	Artifacts   []ArtifactRef `json:"artifacts,omitempty"`
-	LeaseHolder string        `json:"lease_holder"` // agent | human:u1
+	LeaseHolder string        `json:"lease_holder,omitempty"`
 }
 
 // ToStepEvent 一对一映射成统一事件。
 // ActResp 不回显动作，必须由调用方把原 Action 传进来，不许从 change 反推。
 // leaseHolder 传空时兜底为 agent：只有确实没人在接管的情况下才允许。
-func (r ActResp) ToStepEvent(occurredAt time.Time, act Action, leaseHolder string) (StepEvent, error) {
+func (r ActResp) ToStepEvent(occurredAt time.Time, act Action, target, observation, leaseHolder string) (StepEvent, error) {
 	if err := r.Validate(); err != nil {
 		return StepEvent{}, err
 	}
@@ -312,12 +316,13 @@ func (r ActResp) ToStepEvent(occurredAt time.Time, act Action, leaseHolder strin
 		RunID:       r.RunID,
 		SessionID:   r.SessionID,
 		StepNo:      r.StepNo,
-		Ts:          occurredAt.UTC().Format(time.RFC3339),
-		Action:      act,
-		Status:      r.Status,
+		OccurredAt:  occurredAt.UTC().Format(time.RFC3339),
+		Action:      act.Type,
+		ElementID:   act.ElementID,
 		Change:      r.Change,
-		URL:         r.URL,
-		Title:       r.Title,
+		Target:      target,
+		Status:      EventStatus(r.Status),
+		Observation: observation,
 		Error:       r.Error,
 		Artifacts:   r.Artifacts,
 		LeaseHolder: leaseHolder,

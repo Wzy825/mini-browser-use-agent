@@ -12,6 +12,7 @@ import (
 	"image/jpeg"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,7 +40,14 @@ type hello struct {
 }
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(*http.Request) bool { return true }, // 本机联调用，别带到生产
+	ReadBufferSize:  4096,
+	WriteBufferSize: 4096,
+	CheckOrigin: func(r *http.Request) bool {
+		o := r.Header.Get("Origin")
+		return o == "" ||
+			strings.HasPrefix(o, "http://127.0.0.1") ||
+			strings.HasPrefix(o, "http://localhost")
+	},
 }
 
 var (
@@ -84,7 +92,7 @@ func live(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
-
+	conn.SetReadLimit(1 << 20) // 单条消息上限 1MB
 	// 读循环：客户端关页后 WriteMessage 立刻失败，不留半开连接。
 	go func() {
 		for {
@@ -122,7 +130,7 @@ func live(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8099", "监听地址；给别人连用 0.0.0.0:8099")
+	addr := flag.String("addr", "127.0.0.1:8099", "监听地址；本期只做本机联调")
 	flag.Parse()
 
 	mux := http.NewServeMux()

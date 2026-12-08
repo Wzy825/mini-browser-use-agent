@@ -19,6 +19,20 @@ const (
 	ActFailed = "failed"
 )
 
+// 事件的状态
+const (
+	EventSucceeded = "succeeded"
+	EventFailed    = "failed"
+)
+
+// EventStatus 把回执的 ok/failed 映射成评测事件的 succeeded/failed。
+func EventStatus(actStatus string) string {
+	if actStatus == ActOK {
+		return EventSucceeded
+	}
+	return EventFailed
+}
+
 // 页面变化
 const (
 	ChangeNavigated = "navigated"
@@ -118,6 +132,12 @@ func Retryable(code string) bool {
 		MissingCodeHook(code)
 	}
 	return v
+}
+
+// KnownCode 判断码是否在浏览器码表内（不在就是未登记码）。
+func KnownCode(code string) bool {
+	_, ok := retryable[code]
+	return ok
 }
 func init() {
 	// 清单有但是表没有
