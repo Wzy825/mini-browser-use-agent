@@ -1,0 +1,53 @@
+const STORAGE_KEY = 'mini-browser-use-agent:mock-runs'
+
+//调用方式与真实请求一致，即使这里没有网络请求
+export async function createRun({ goal, startUrl }) {
+  const runs = JSON.parse(
+    //首次没有存储内容时，使用空对象
+    localStorage.getItem(STORAGE_KEY) ?? '{}',
+  )
+
+  const runId = `mock_${crypto.randomUUID()}`
+
+  runs[runId] = {
+    runId,
+    status: 'pending',
+    session: null,
+    steps: [],
+  }
+
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(runs))
+
+  console.log('mock 创建参数：', { goal, startUrl })
+
+  return {
+    runId,
+    status: 'pending',
+  }
+}
+
+// 每次从浏览器存储读取，刷新页面后仍能查询同一个任务。
+export async function getRun(runId) {
+  const runs = JSON.parse(
+    localStorage.getItem(STORAGE_KEY) ?? '{}',
+  )
+
+  if (!Object.hasOwn(runs, runId)) {
+    const error = new Error('任务不存在')
+
+    // 模拟 Axios 的 HTTP 错误结构，页面可使用同样的错误处理。
+    error.response = {
+      status: 404,
+      data: {
+        error: {
+          code: 'RUN_NOT_FOUND',
+          message: '任务不存在',
+        },
+      },
+    }
+
+    throw error
+  }
+
+  return runs[runId]
+}
