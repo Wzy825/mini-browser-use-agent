@@ -1,14 +1,19 @@
-
 package runs
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
+)
+
+var (
+    ErrInvalidGoal     = errors.New("goal is required")
+    ErrInvalidStartURL = errors.New("invalid start URL")
 )
 
 type RunService struct {
@@ -28,13 +33,13 @@ func (s *RunService) CreateRun(
 
 	// 1. 校验输入
 	if strings.TrimSpace(req.Goal) == "" {
-		return nil, fmt.Errorf("goal is required")
+		return nil, ErrInvalidGoal
 	}
 
 	parsedURL, err := url.ParseRequestURI(req.StartURL)
 	if err != nil || parsedURL.Host == "" ||
 		(parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		return nil, fmt.Errorf("请输入有效的测试页地址")
+		return nil, ErrInvalidStartURL
 	}
 
 	// 2. 生成 RunID
@@ -66,7 +71,6 @@ func (s *RunService) CreateRun(
 	}, nil
 }
 
-
 func (s *RunService) GetRun(
 	ctx context.Context,
 	runID string,
@@ -88,7 +92,6 @@ func (s *RunService) GetRun(
 		Error:   run.Error,
 	}, nil
 }
-
 
 func generateRunID() (string, error) {
 	bytes := make([]byte, 16)

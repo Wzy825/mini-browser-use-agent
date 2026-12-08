@@ -1,15 +1,33 @@
 package server
 
 import (
-	"io"
 	"net/http"
+	"time"
+
+	"minibrowser/backend/internal/runs"
+
+	"github.com/gin-gonic/gin"
 )
 
-func NewRouter() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"status":"ok"}`)
+func NewRouter(runHandler *runs.RunHandler) *gin.Engine {
+	router := gin.New()
+
+	router.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"status": "ok",
+		})
 	})
-	return mux
+
+	router.POST("/runs", runHandler.CreateRun)
+	router.GET("/runs/:runId", runHandler.GetRun)
+
+	router.GET("/test-slow", func(c *gin.Context) {
+    time.Sleep(100 * time.Second)
+
+    c.JSON(http.StatusOK, gin.H{
+        "message": "request finished",
+    })
+})
+
+	return router
 }
