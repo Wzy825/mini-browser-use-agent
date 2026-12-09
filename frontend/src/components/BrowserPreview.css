@@ -1,0 +1,51 @@
+.browser-preview {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #dbe2ea;
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+}
+
+.browser-preview__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #dbe2ea;
+}
+
+.browser-preview__header h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #0f172a;
+}
+
+.browser-preview__placeholder {
+  display: flex;
+  min-height: 320px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #f1f5f9;
+  color: #000000;
+  text-align: center;
+}
+
+.browser-preview__placeholder p {
+  margin: 12px 0 0;
+  color: #000000;
+  overflow-wrap: anywhere;
+}
+
+.browser-preview__placeholder--failed {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.browser-preview__placeholder--failed p {
+  color: #991b1b;
+}
