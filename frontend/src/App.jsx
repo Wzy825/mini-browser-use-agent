@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react'
-import axios from 'axios'
+import { Routes, Route } from 'react-router-dom'
 import CreateRunPage from './pages/CreateRunPage'
 import RunDetailPage from './pages/RunDetailPage'
-import BrowserPreview from './pages/BrowserPreview'
+// import BrowserPreview from './pages/BrowserPreview'
 
 export default function App() {
-  const [message, setMessage] = useState('正在连接后端…')
+  // const [message, setMessage] = useState('正在连接后端…')
 
   // useEffect(() => {
   //   const controller = new AbortController()
@@ -22,11 +21,11 @@ export default function App() {
   // }, [])
 
   return (
-    <>
-      {/* <h1>{message}</h1> */}
-      <CreateRunPage />
-      {/* <RunDetailPage />
-      <BrowserPreview /> */}
-    </>
+    <Routes>
+      {/*显示创建页*/ }
+      <Route path='/' element={<CreateRunPage />} />
+      {/*显示任务详情页*/}
+      <Route path='/runs/:runId' element = {<RunDetailPage />}></Route>
+    </Routes>
   )
 }
