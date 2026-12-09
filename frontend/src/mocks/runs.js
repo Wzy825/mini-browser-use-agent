@@ -11,6 +11,10 @@ export async function createRun({ goal, startUrl }) {
 
   runs[runId] = {
     runId,
+    // 本地展示元数据，不代表真实接口增加了这些响应字段。
+    goal,
+    startUrl,
+    createdAt: new Date().toISOString(),
     status: 'pending',
     session: null,
     steps: [],
@@ -18,11 +22,19 @@ export async function createRun({ goal, startUrl }) {
 
   localStorage.setItem(STORAGE_KEY, JSON.stringify(runs))
 
-  console.log('mock 创建参数：', { goal, startUrl })
-
   return {
     runId,
     status: 'pending',
+  }
+}
+
+// 本地列表辅助函数，尚未调用后端任务列表接口。
+export function listRuns() {
+  try {
+    const runs = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+    return Object.values(runs).reverse()
+  } catch {
+    return []
   }
 }
 

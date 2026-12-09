@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react'
 import BrowserPreview from '../components/BrowserPreview'
-import {useParams} from 'react-router-dom'
+import {Link, useParams} from 'react-router-dom'
+import './RunDetailPage.css'
 //当前查询的时浏览器本地保存的mock任务
 import { getRun } from '../mocks/runs'
 
@@ -51,10 +52,10 @@ export default function RunDetailPage() {
   }, [runId])
 
   if(loading) {
-    return <p>正在加载任务。。。</p>
+    return <div className="page-message" role="status">正在加载任务…</div>
   }
   if(error) {
-    return <p role = "alert">{error}</p>
+    return <div className="page-message"><h1>无法加载任务</h1><p role="alert" className="inline-error">{error}</p><Link to="/">← 返回任务列表</Link></div>
   }
 
   // 默认展示任务查询结果；切换样例时只替换传给预览组件的数据。
@@ -79,13 +80,34 @@ export default function RunDetailPage() {
   }
 
   return (
-    <main>
-      <h1>任务详情</h1>
-      <p>任务编号： {run.runId}</p>
-      <p>任务状态： {run.status}</p>
+    <main className="run-detail-page">
+      <Link className="breadcrumb" to="/">← 任务 / 任务详情</Link>
+      <header className="run-heading">
+        <h1>{run.goal || '浏览器任务'}</h1>
+        <span className={`status-badge status-badge--${run.status}`}>
+          {({ pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' })[run.status] || run.status}
+        </span>
+      </header>
 
-      <div>
-        <label htmlFor="preview-example">预览样例：</label>
+      {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
+      <div className="run-workspace">
+        <BrowserPreview session={previewSession} error={previewError} />
+        <aside className="run-information" aria-label="任务信息">
+          <section className="run-information-section">
+            <p className="section-eyebrow">任务</p>
+            <h2>{run.goal || '浏览器任务'}</h2>
+            <dl className="run-metadata">
+              <dt>运行编号</dt><dd>{run.runId}</dd>
+              <dt>测试页地址</dt><dd>{run.startUrl || '未记录'}</dd>
+            </dl>
+          </section>
+          <section className="run-information-section">
+            <h3>执行进度</h3>
+            {/* 暂无总步数时不伪造百分比。 */}
+            {run.steps.length === 0 ? <div className="steps-empty"><span className="waiting-dot" /><p>暂无执行步骤</p></div> : <ol className="step-list">{run.steps.map(step => <li key={step.step}><strong>{step.summary || step.action}</strong><small>步骤 {step.step} · {step.status}</small></li>)}</ol>}
+          </section>
+          <section className="run-information-section preview-samples">
+        <label htmlFor="preview-example">联调样例 · 预览状态</label>
         <select
           id="preview-example"
           value={previewExample}
@@ -96,10 +118,9 @@ export default function RunDetailPage() {
           <option value="ready">会话就绪</option>
           <option value="failed">启动失败</option>
         </select>
-        <p>样例切换仅影响预览展示，不改变任务状态。</p>
+          </section>
+        </aside>
       </div>
-
-      <BrowserPreview session={previewSession} error={previewError} />
     </main>
   )
 }
