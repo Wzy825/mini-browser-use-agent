@@ -3,8 +3,9 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 
 	"minibrowser/backend/internal/browser"
 )
@@ -25,31 +26,44 @@ type Deps struct {
 	DeleteProfile func(projectID, profileID string) (browser.DeleteProfileResp, error)
 }
 
-// NewRouter 用可变参保持向后兼容：NewRouter() 仍然只挂 /health（router_test.go 靠这个跑）。
-func NewRouter(deps ...Deps) *http.ServeMux {
+func NewRouter(deps ...Deps) *gin.Engine {
 	var d Deps
 	if len(deps) > 0 {
 		d = deps[0]
 	}
 
-	mux := http.NewServeMux()
+	gin.SetMode(gin.ReleaseMode) // 想在 main.go 里统一设就去掉这行
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery())
+	// 让"路径存在但方法不对"回 405（gin 默认 404），router_test.go 靠这个继续通过
+	r.HandleMethodNotAllowed = true
 
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"status":"ok"}`)
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 
 	// tab：只读枚举。切换不在这里，走 act{focus_tab}，否则丢了 run_id/step_no。
-	mux.HandleFunc("GET /api/v1/sessions/{id}/tabs", d.handleTabs)
+	r.GET("/api/v1/sessions/:id/tabs", d.adapt(d.handleTabs))
 
 	// 录像来源：本期恒返回 recording=null + note，不依赖任何实现。
-	mux.HandleFunc("GET /api/v1/sessions/{id}/recording", d.handleRecording)
+	r.GET("/api/v1/sessions/:id/recording", d.adapt(d.handleRecording))
 
 	// Profile：改名 / 软删
-	mux.HandleFunc("PATCH /api/v1/profiles/{id}", d.handleRenameProfile)
-	mux.HandleFunc("DELETE /api/v1/profiles/{id}", d.handleDeleteProfile)
+	r.PATCH("/api/v1/profiles/:id", d.adapt(d.handleRenameProfile))
+	r.DELETE("/api/v1/profiles/:id", d.adapt(d.handleDeleteProfile))
 
-	return mux
+	return r
+}
+
+// adapt 把 gin 的路径参数写回标准库 Request，让 http.HandlerFunc 原样工作。
+// 依赖 Go 1.22 的 Request.SetPathValue：这样 r.PathValue("id") 在 gin 下也成立。
+func (d Deps) adapt(h http.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		for _, p := range c.Params {
+			c.Request.SetPathValue(p.Key, p.Value)
+		}
+		h(c.Writer, c.Request)
+	}
 }
 
 // ── tab ────────────────────────────────────────────────
