@@ -1,3 +1,4 @@
+/* 预览区域外框与标题栏 */
 .browser-preview {
   width: 100%;
   min-width: 0;
@@ -23,6 +24,7 @@
   color: #46392c;
 }
 
+/* 预览状态内容居中显示 */
 .browser-preview__placeholder {
   display: flex;
   min-height: 480px;
@@ -41,11 +43,46 @@
   overflow-wrap: anywhere;
 }
 
-.preview-label { font-size: 11px; color: #8c7c6a; border: 1px solid var(--border); padding: 2px 8px; border-radius: 4px; }
-.browser-address { display: flex; gap: 14px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); background: #f4f0ea; color: #a49786; font-size: 12px; }
-.browser-address__field { min-width: 0; flex: 1; padding: 5px 12px; border-radius: 20px; background: #fffdfa; overflow-wrap: anywhere; }
-@media (max-width: 760px) { .browser-preview__placeholder { min-height: 280px; } }
+/* 模拟标识与浏览器地址栏 */
+.preview-label {
+  font-size: 11px;
+  color: #8c7c6a;
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
 
+.browser-address {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: #f4f0ea;
+  color: #a49786;
+  font-size: 12px;
+}
+
+.browser-address__field {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 12px;
+  border-radius: 20px;
+  background: #fffdfa;
+  overflow-wrap: anywhere;
+}
+
+/* 手机端降低预览区域高度 */
+@media (max-width: 760px) {
+
+  /* 预览状态内容居中显示 */
+  .browser-preview__placeholder {
+    min-height: 280px;
+  }
+
+}
+
+/* 启动失败使用红色提示 */
 .browser-preview__placeholder--failed {
   background: #fef2f2;
   color: #991b1b;
