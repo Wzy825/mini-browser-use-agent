@@ -113,7 +113,7 @@ func DeleteProfile(st ProfileStore, projectID, profileID string, now time.Time) 
 			DeletedAt: p.DeletedAt, RestorableUntil: restorableUntil(p.DeletedAt)}, nil
 	}
 	if st.InUse(profileID) { // 删掉正在跑的登录态是最难查的故障
-		return DeleteProfileResp{}, NewCodeError(ErrProfileInUse, "会话正在使用该 Profile，先停会话再删除")
+		return DeleteProfileResp{}, NewCodeError(ErrProfileInUse, "会话正在使用该 Profile,先停会话再删除")
 	}
 	np, err := st.SoftDelete(projectID, profileID, now)
 	if err != nil {
