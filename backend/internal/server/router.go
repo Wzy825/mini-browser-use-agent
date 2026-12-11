@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -30,9 +31,11 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	var d Deps
 	if len(deps) > 0 {
 		d = deps[0]
+	} else {
+		log.Printf("server: NewRouter 没传 Deps，所有业务路由将返回 501")
 	}
 
-	gin.SetMode(gin.ReleaseMode) // 想在 main.go 里统一设就去掉这行
+	gin.SetMode(gin.ReleaseMode) // 等 main.go 统一设置后，这行可删
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 	// 让"路径存在但方法不对"回 405（gin 默认 404），router_test.go 靠这个继续通过
@@ -51,6 +54,23 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	// Profile：改名 / 软删
 	r.PATCH("/api/v1/profiles/:id", d.adapt(d.handleRenameProfile))
 	r.DELETE("/api/v1/profiles/:id", d.adapt(d.handleDeleteProfile))
+
+	// 框架级兜底：404/405 也返回统一 JSON，别让前端拿到 "404 page not found" 纯文本。
+	// 这两个码是框架级的，不进浏览器业务码表（不参与 Retryable/KnownCode）。
+	r.NoRoute(func(c *gin.Context) {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{
+			"code":      "ROUTE_NOT_FOUND",
+			"message":   "路由不存在: " + c.Request.Method + " " + c.Request.URL.Path,
+			"retryable": false,
+		}})
+	})
+	r.NoMethod(func(c *gin.Context) {
+		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": gin.H{
+			"code":      "METHOD_NOT_ALLOWED",
+			"message":   "方法不允许: " + c.Request.Method + " " + c.Request.URL.Path,
+			"retryable": false,
+		}})
+	})
 
 	return r
 }
@@ -211,6 +231,6 @@ func notImplemented(w http.ResponseWriter, what string) {
 // 现在没有鉴权层，一律返回空串，由 deps 实现方按"无项目"处理。
 // 鉴权层上线后只改这一个函数（从 token/claims 取），两个调用方一行都不用动。
 // 严禁改回 r.URL.Query().Get("project_id")：任何人改一个参数就能跨项目操作 Profile。
-func projectID(r *http.Request) string {
+func projectID(_ *http.Request) string {
 	return ""
 }
