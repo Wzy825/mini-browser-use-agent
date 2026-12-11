@@ -1,15 +1,202 @@
 package server
 
 import (
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+
+	"minibrowser/backend/internal/browser"
 )
 
-func NewRouter() *http.ServeMux {
+// Deps 是路由层的外部依赖。
+// 字段为 nil 表示该能力还没接上：对应路由返回 501，不假装成功、也不编造业务错误码。
+type Deps struct {
+	// GET /api/v1/sessions/{id}/tabs
+	// 实现方（session 层）持 tabState，调 Response(sessionID) 即可。
+	Tabs func(sessionID string) (browser.TabsResp, error)
+
+	// PATCH /api/v1/profiles/{id}
+	// 实现方持 browser.ProfileStore，调 browser.RenameProfile(store, projectID, id, req, time.Now())。
+	RenameProfile func(projectID, profileID, name string) (browser.RenameProfileResp, error)
+
+	// DELETE /api/v1/profiles/{id}
+	// 实现方持 browser.ProfileStore，调 browser.DeleteProfile(store, projectID, id, time.Now())。
+	DeleteProfile func(projectID, profileID string) (browser.DeleteProfileResp, error)
+}
+
+// NewRouter 用可变参保持向后兼容：NewRouter() 仍然只挂 /health（router_test.go 靠这个跑）。
+func NewRouter(deps ...Deps) *http.ServeMux {
+	var d Deps
+	if len(deps) > 0 {
+		d = deps[0]
+	}
+
 	mux := http.NewServeMux()
+
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"status":"ok"}`)
 	})
+
+	// tab：只读枚举。切换不在这里，走 act{focus_tab}，否则丢了 run_id/step_no。
+	mux.HandleFunc("GET /api/v1/sessions/{id}/tabs", d.handleTabs)
+
+	// 录像来源：本期恒返回 recording=null + note，不依赖任何实现。
+	mux.HandleFunc("GET /api/v1/sessions/{id}/recording", d.handleRecording)
+
+	// Profile：改名 / 软删
+	mux.HandleFunc("PATCH /api/v1/profiles/{id}", d.handleRenameProfile)
+	mux.HandleFunc("DELETE /api/v1/profiles/{id}", d.handleDeleteProfile)
+
 	return mux
+}
+
+// ── tab ────────────────────────────────────────────────
+
+func (d Deps) handleTabs(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	if sessionID == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	if d.Tabs == nil {
+		notImplemented(w, "tab 枚举")
+		return
+	}
+	resp, err := d.Tabs(sessionID)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// ── 录像 ───────────────────────────────────────────────
+
+func (d Deps) handleRecording(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	if sessionID == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	writeJSON(w, http.StatusOK, browser.RecordingUnavailable(sessionID))
+}
+
+// ── Profile ────────────────────────────────────────────
+
+func (d Deps) handleRenameProfile(w http.ResponseWriter, r *http.Request) {
+	profileID := r.PathValue("id")
+	if profileID == "" {
+		writeCode(w, browser.ErrInvalidInput, "Profile 编号不能为空")
+		return
+	}
+	if d.RenameProfile == nil {
+		notImplemented(w, "Profile 改名")
+		return
+	}
+
+	var req browser.RenameProfileReq
+	body := http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(body).Decode(&req); err != nil {
+		writeCode(w, browser.ErrInvalidInput, "请求体不是合法 JSON")
+		return
+	}
+	// 先按规则层同一套校验，免得拿明显非法的名字去打扰存储层。
+	if _, err := browser.ValidateProfileName(req.Name); err != nil {
+		writeCodeError(w, err)
+		return
+	}
+
+	resp, err := d.RenameProfile(projectID(r), profileID, req.Name)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (d Deps) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
+	profileID := r.PathValue("id")
+	if profileID == "" {
+		writeCode(w, browser.ErrInvalidInput, "Profile 编号不能为空")
+		return
+	}
+	if d.DeleteProfile == nil {
+		notImplemented(w, "Profile 删除")
+		return
+	}
+	resp, err := d.DeleteProfile(projectID(r), profileID)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// ── 出口 ───────────────────────────────────────────────
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeCodeError 把业务层的 CodeError 翻成 HTTP。
+// 不用 browser.HTTPStatus：它没登记 tab_not_found / profile_not_found，会一律回 200。
+func writeCodeError(w http.ResponseWriter, err error) {
+	var ce *browser.CodeError
+	if errors.As(err, &ce) {
+		writeCode(w, ce.Code, ce.Message)
+		return
+	}
+	// 非 CodeError = 我们自己的 bug，按 500 处理（不属于契约里那五个业务状态）。
+	// 同样包成对象，形状与业务错误一致。
+	writeJSON(w, http.StatusInternalServerError, map[string]any{
+		"error": map[string]any{
+			"code":      "INTERNAL",
+			"message":   "internal: " + err.Error(),
+			"retryable": false,
+		},
+	})
+}
+
+func writeCode(w http.ResponseWriter, code, message string) {
+	writeJSON(w, statusForCode(code), browser.NewErrorResp(code, message, "", "", nil))
+}
+
+func statusForCode(code string) int {
+	switch code {
+	case browser.ErrSessionNotFound, browser.ErrTabNotFound, browser.ErrProfileNotFound:
+		return http.StatusNotFound
+	case browser.ErrInvalidInput, browser.ErrProfileNameInvalid:
+		return http.StatusBadRequest
+	case browser.ErrUnauthorized:
+		return http.StatusUnauthorized
+	case browser.ErrTabLimitExceeded, browser.ErrProfileInUse:
+		return http.StatusConflict
+	default:
+		return http.StatusOK
+	}
+}
+
+// notImplemented：路由已就位、依赖还没接。用 501 明确表示"还没做"，
+// 不用 200 + 假错误码（那会让调用方以为成功或以为业务失败）。
+// 注意：error 必须是对象，与 writeCode 保持同一形状 —— 否则前端要写两套解析。
+func notImplemented(w http.ResponseWriter, what string) {
+	writeJSON(w, http.StatusNotImplemented, map[string]any{
+		"error": map[string]any{
+			"code":      "NOT_IMPLEMENTED",
+			"message":   what + " 还没接:Deps 里对应字段为 nil。路由已就位,接上即可用。",
+			"retryable": false,
+		},
+	})
+}
+
+// projectID 是"项目作用域"的唯一入口。
+// 现在没有鉴权层，一律返回空串，由 deps 实现方按"无项目"处理。
+// 鉴权层上线后只改这一个函数（从 token/claims 取），两个调用方一行都不用动。
+// 严禁改回 r.URL.Query().Get("project_id")：任何人改一个参数就能跨项目操作 Profile。
+func projectID(r *http.Request) string {
+	return ""
 }
