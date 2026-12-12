@@ -69,6 +69,24 @@ h3 {
   font-size: 14px;
 }
 
+/* 顶部日期和Profile区域*/
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-shrink: 0;
+}
+.header-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border)
+}
+.header-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* 页面外框、顶部栏和左侧导航 */
 .app-shell {
   max-width: 1680px;
