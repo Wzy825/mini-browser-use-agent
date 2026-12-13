@@ -8,6 +8,7 @@ from pydantic import BaseModel
 class ExecuteStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
+    BLOCKED = "blocked"
 
 class AgentExecuteRequest(BaseModel):
     message_id: str
@@ -22,3 +23,4 @@ class AgentExecuteResult(BaseModel):
     result: str
     error: str | None = None
     timestamp: datetime
+

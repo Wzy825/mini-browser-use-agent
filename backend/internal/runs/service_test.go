@@ -1,12 +1,33 @@
-
 package runs
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
+
+	"minibrowser/backend/internal/agent"
 )
-//这里我们测试的是service能不能正常创建调取相关的操作
+
+// FakeAgentPublisher 模拟 RabbitMQ 消息发布。
+type FakeAgentPublisher struct {
+	requests []agent.AgentExecuteRequest
+	err      error
+}
+
+func (p *FakeAgentPublisher) PublishExecute(
+	ctx context.Context,
+	request agent.AgentExecuteRequest,
+) error {
+	if p.err != nil {
+		return p.err
+	}
+
+	p.requests = append(p.requests, request)
+	return nil
+}
+
+// 测试 RunService 能否正常创建 Run 并发布任务。
 func TestRunService_CreateRun(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "agent.db")
 
@@ -17,7 +38,8 @@ func TestRunService_CreateRun(t *testing.T) {
 	defer db.Close()
 
 	repo := NewSQLiteRunRepository(db)
-	service := NewRunService(repo)
+	publisher := &FakeAgentPublisher{}
+	service := NewRunService(repo, publisher)
 	ctx := context.Background()
 
 	req := CreateRunRequest{
@@ -38,7 +60,7 @@ func TestRunService_CreateRun(t *testing.T) {
 		t.Fatalf("expected status pending, got %s", resp.Status)
 	}
 
-	// 验证数据库中确实保存了 Run
+	// 验证数据库中确实保存了 Run。
 	got, err := repo.GetByID(ctx, resp.RunID)
 	if err != nil {
 		t.Fatalf("GetByID() failed: %v", err)
@@ -55,39 +77,78 @@ func TestRunService_CreateRun(t *testing.T) {
 	if got.Status != RunStatusPending {
 		t.Fatalf("expected database status pending, got %s", got.Status)
 	}
+
+	// 验证任务是否成功发布。
+	if len(publisher.requests) != 1 {
+		t.Fatalf(
+			"expected 1 published request, got %d",
+			len(publisher.requests),
+		)
+	}
+
+	published := publisher.requests[0]
+
+	if published.MessageID == "" {
+		t.Fatal("expected MessageID to be non-empty")
+	}
+
+	if published.RunID != resp.RunID {
+		t.Fatalf(
+			"expected published RunID %s, got %s",
+			resp.RunID,
+			published.RunID,
+		)
+	}
+
+	if published.Goal != req.Goal {
+		t.Fatalf(
+			"expected published Goal %q, got %q",
+			req.Goal,
+			published.Goal,
+		)
+	}
+
+	if published.Timestamp.IsZero() {
+		t.Fatal("expected published Timestamp to be non-zero")
+	}
 }
 
-//这里我们测试如果前端给的goal没有那么后面的操作会不会运行
+// 测试 Goal 为空时，不执行后续操作。
 func TestRunService_CreateRunInvalidGoal(t *testing.T) {
-    dbPath := filepath.Join(t.TempDir(), "agent.db")
+	dbPath := filepath.Join(t.TempDir(), "agent.db")
 
-    db, err := OpenSQLite(dbPath)
-    if err != nil {
-        t.Fatalf("OpenSQLite() failed: %v", err)
-    }
-    defer db.Close()
+	db, err := OpenSQLite(dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLite() failed: %v", err)
+	}
+	defer db.Close()
 
-    repo := NewSQLiteRunRepository(db)
-    service := NewRunService(repo)
-    ctx := context.Background()
+	repo := NewSQLiteRunRepository(db)
+	publisher := &FakeAgentPublisher{}
+	service := NewRunService(repo, publisher)
+	ctx := context.Background()
 
-    req := CreateRunRequest{
-        Goal:     "   ",
-        StartURL: "https://example.com",
-    }
+	req := CreateRunRequest{
+		Goal:     "   ",
+		StartURL: "https://example.com",
+	}
 
-    resp, err := service.CreateRun(ctx, req)
+	resp, err := service.CreateRun(ctx, req)
 
-    if err == nil {
-        t.Fatal("expected error for empty goal")
-    }
+	if !errors.Is(err, ErrInvalidGoal) {
+		t.Fatalf("expected ErrInvalidGoal, got %v", err)
+	}
 
-    if resp != nil {
-        t.Fatal("expected nil response")
-    }
+	if resp != nil {
+		t.Fatal("expected nil response")
+	}
+
+	if len(publisher.requests) != 0 {
+		t.Fatal("expected no message to be published")
+	}
 }
 
-//这里我们测试
+// 测试 StartURL 不合法时，不执行后续操作。
 func TestRunService_CreateRunInvalidURL(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "agent.db")
 
@@ -98,7 +159,8 @@ func TestRunService_CreateRunInvalidURL(t *testing.T) {
 	defer db.Close()
 
 	repo := NewSQLiteRunRepository(db)
-	service := NewRunService(repo)
+	publisher := &FakeAgentPublisher{}
+	service := NewRunService(repo, publisher)
 	ctx := context.Background()
 
 	req := CreateRunRequest{
@@ -108,8 +170,47 @@ func TestRunService_CreateRunInvalidURL(t *testing.T) {
 
 	resp, err := service.CreateRun(ctx, req)
 
+	if !errors.Is(err, ErrInvalidStartURL) {
+		t.Fatalf("expected ErrInvalidStartURL, got %v", err)
+	}
+
+	if resp != nil {
+		t.Fatal("expected nil response")
+	}
+
+	if len(publisher.requests) != 0 {
+		t.Fatal("expected no message to be published")
+	}
+}
+
+// 测试 RabbitMQ 发布失败时，Service 返回错误。
+func TestRunService_CreateRunPublishFailed(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "agent.db")
+
+	db, err := OpenSQLite(dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLite() failed: %v", err)
+	}
+	defer db.Close()
+
+	repo := NewSQLiteRunRepository(db)
+
+	publisher := &FakeAgentPublisher{
+		err: errors.New("rabbitmq publish failed"),
+	}
+
+	service := NewRunService(repo, publisher)
+	ctx := context.Background()
+
+	req := CreateRunRequest{
+		Goal:     "读取网页标题",
+		StartURL: "https://example.com",
+	}
+
+	resp, err := service.CreateRun(ctx, req)
+
 	if err == nil {
-		t.Fatal("expected error for invalid URL")
+		t.Fatal("expected publish error")
 	}
 
 	if resp != nil {

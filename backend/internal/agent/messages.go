@@ -12,8 +12,16 @@ type AgentExecuteRequest struct {
 type AgentExecuteResult struct {
 	MessageID string	`json:"message_id"`
 	RunID     string 	`json:"run_id"`
-	Status    string	`json:"status"`
+	Status    ExecuteStatus	`json:"status"`
 	Result    string    `json:"result"`
 	Error 	  *string   `json:"error"`
 	Timestamp time.Time `json:"timestamp"`
 }
+
+type ExecuteStatus string
+
+const (
+    ExecuteStatusCompleted ExecuteStatus = "completed"
+    ExecuteStatusFailed    ExecuteStatus = "failed"
+    ExecuteStatusBlocked   ExecuteStatus = "blocked"
+)

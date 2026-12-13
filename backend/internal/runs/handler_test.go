@@ -1,4 +1,3 @@
-
 package runs
 
 import (
@@ -13,9 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// FakeRunRepository 用来模拟数据库操作。
+// FakeRunRepository 模拟数据库操作。
 type FakeRunRepository struct {
-	run      *Run
+	run       *Run
 	createErr error
 	getErr    error
 }
@@ -55,7 +54,6 @@ func (r *FakeRunRepository) GetByID(
 	return r.run, nil
 }
 
-
 func (r *FakeRunRepository) UpdateStatus(
 	ctx context.Context,
 	runID string,
@@ -69,12 +67,12 @@ func (r *FakeRunRepository) UpdateStatus(
 	return nil
 }
 
-
 // 创建测试用的 Gin Router。
 func setupTestRouter(repo *FakeRunRepository) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 
-	service := NewRunService(repo)
+	publisher := &FakeAgentPublisher{}
+	service := NewRunService(repo, publisher)
 	handler := NewRunHandler(service)
 
 	router := gin.New()
@@ -85,7 +83,7 @@ func setupTestRouter(repo *FakeRunRepository) *gin.Engine {
 	return router
 }
 
-// 测试 POST /runs
+// 测试 POST /runs。
 func TestRunHandler_CreateRun(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -174,7 +172,7 @@ func TestRunHandler_CreateRun(t *testing.T) {
 	}
 }
 
-// 测试 GET /runs/:runId
+// 测试 GET /runs/:runId。
 func TestRunHandler_GetRun(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -186,9 +184,9 @@ func TestRunHandler_GetRun(t *testing.T) {
 		{
 			name: "查询成功",
 			run: &Run{
-				RunID:  "run_001",
-				Status: RunStatusPending,
-				Steps:  make([]Step, 0),
+				RunID:     "run_001",
+				Status:    RunStatusPending,
+				Steps:     make([]Step, 0),
 				CreatedAt: time.Now().UTC(),
 			},
 			runID:          "run_001",
@@ -200,9 +198,9 @@ func TestRunHandler_GetRun(t *testing.T) {
 			expectedStatus: http.StatusNotFound,
 		},
 		{
-			name: "数据库查询失败",
-			getErr: errors.New("database error"),
-			runID:  "run_001",
+			name:           "数据库查询失败",
+			getErr:         errors.New("database error"),
+			runID:          "run_001",
 			expectedStatus: http.StatusInternalServerError,
 		},
 	}

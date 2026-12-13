@@ -9,20 +9,35 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"minibrowser/backend/internal/agent"
 )
 
 var (
-    ErrInvalidGoal     = errors.New("goal is required")
-    ErrInvalidStartURL = errors.New("invalid start URL")
+	ErrInvalidGoal     = errors.New("goal is required")
+	ErrInvalidStartURL = errors.New("invalid start URL")
 )
 
-type RunService struct {
-	repo RunRepository
+// AgentRequestPublisher 定义任务消息发布能力。
+type AgentRequestPublisher interface {
+	PublishExecute(
+		ctx context.Context,
+		request agent.AgentExecuteRequest,
+	) error
 }
 
-func NewRunService(repo RunRepository) *RunService {
+type RunService struct {
+	repo      RunRepository
+	publisher AgentRequestPublisher
+}
+
+func NewRunService(
+	repo RunRepository,
+	publisher AgentRequestPublisher,
+) *RunService {
 	return &RunService{
-		repo: repo,
+		repo:      repo,
+		publisher: publisher,
 	}
 }
 
@@ -64,9 +79,28 @@ func (s *RunService) CreateRun(
 		return nil, fmt.Errorf("create run: %w", err)
 	}
 
-	// 5. 返回创建结果
+	// 5. 生成消息 ID
+	messageID, err := generateMessageID()
+	if err != nil {
+		return nil, fmt.Errorf("generate message id: %w", err)
+	}
+
+	// 6. 构造发送给 Python 的请求
+	request := agent.AgentExecuteRequest{
+		MessageID: messageID,
+		RunID:     runID,
+		Goal:      req.Goal,
+		Timestamp: time.Now().UTC(),
+	}
+
+	// 7. 发布任务消息
+	if err := s.publisher.PublishExecute(ctx, request); err != nil {
+		return nil, fmt.Errorf("publish agent request: %w", err)
+	}
+
+	// 8. 返回创建结果
 	return &CreateRunResponse{
-		RunID: run.RunID,
+		RunID:  run.RunID,
 		Status: run.Status,
 	}, nil
 }
@@ -101,4 +135,14 @@ func generateRunID() (string, error) {
 	}
 
 	return "run_" + hex.EncodeToString(bytes), nil
+}
+
+func generateMessageID() (string, error) {
+	bytes := make([]byte, 16)
+
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+
+	return "msg_" + hex.EncodeToString(bytes), nil
 }
