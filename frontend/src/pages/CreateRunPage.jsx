@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Plus, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createRun, listRuns } from '../mocks/runs'
 import './CreateRunPage.css'
@@ -11,9 +12,23 @@ export default function CreateRunPage() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState('all')
-  // 只展示本地已有任务，不伪造其他用户或执行结果。
+  const [currentPage, setCurrentPage] = useState(1)
+  const pageSize = 10
+  // 列表包含演示样例和自己创建的本地任务。
   const [runs, setRuns] = useState(() => listRuns())
   const visibleRuns = runs.filter(run => filter === 'all' || run.status === filter)
+  
+  const totalPages = Math.ceil(visibleRuns.length / pageSize)
+  const pageNumbers = Array.from(
+    {length: totalPages},
+    (_, index) => index + 1
+  )
+
+  const startIndex = (currentPage - 1) * pageSize
+  const paginatedRuns = visibleRuns.slice(
+    startIndex,
+    startIndex + pageSize
+  )
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -43,29 +58,127 @@ export default function CreateRunPage() {
         <div className="page-heading">
           <h1 id="tasks-heading">任务</h1>
           <div className="heading-actions">
-            <button className="secondary-button" aria-label="刷新本地任务" onClick={() => setRuns(listRuns())}>↻</button>
-            <button className="primary-button" onClick={() => setPanelOpen(true)}>＋ 新建任务</button>
+            <button
+              className="secondary-button"
+              aria-label="刷新本地任务"
+              onClick={() => setRuns(listRuns())}
+            >
+              <RefreshCw size={18} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+            <button className="primary-button" onClick={() => setPanelOpen(true)}>
+              <Plus size={18} strokeWidth={1.8} aria-hidden="true" />
+              新建任务
+            </button>
           </div>
         </div>
         <div className="task-filters" aria-label="按任务状态筛选">
-          {[['all', '全部'], ['pending', '启动中'], ['running', '运行中'], ['succeeded', '已完成'], ['failed', '失败']].map(([value, label]) => (
-            <button key={value} className={filter === value ? 'filter-active' : ''} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label} <span>{value === 'all' ? runs.length : runs.filter(run => run.status === value).length}</span></button>
+          {[
+            ['all', '全部'],
+            ['pending', '启动中'],
+            ['running', '运行中'],
+            ['paused', '已暂停'],
+            ['succeeded', '已完成'],
+            ['failed', '失败'],
+          ].map(([value, label]) => (
+            <button 
+              key={value} 
+              className={filter === value ? 'filter-active' : ''} 
+              aria-pressed={filter === value} 
+              onClick={() => {
+                setFilter(value)
+                setCurrentPage(1)
+              }}
+            >
+              {/* 除了全部，其他状态都显示圆点 */}
+              {value !== 'all' && (
+                <span className={`status-dot status-dot--${value}`} />
+              )}
+              {label} 
+              <span>
+                {value === 'all' 
+                  ? runs.length
+                  : runs.filter(run => run.status === value).length}
+              </span>
+            </button>
           ))}
         </div>
         <div className="task-table-scroll">
           <table className="task-table">
-            <thead><tr><th>任务名称</th><th>状态</th><th>创建时间</th><th>结果</th><th>操作</th></tr></thead>
-            <tbody>{visibleRuns.map(run => <tr key={run.runId}>
-              <td><strong>{run.goal || '浏览器任务'}</strong><small>{run.startUrl || run.runId}</small></td>
-              <td><span className={`status-badge status-badge--${run.status}`}>{statusLabels[run.status] || run.status}</span></td>
-              <td className="table-date">{run.createdAt ? new Date(run.createdAt).toLocaleString('zh-CN') : '—'}</td>
-              <td className="muted">{run.status === 'succeeded' ? '已完成' : '—'}</td>
-              <td><Link className="table-link" to={`/runs/${encodeURIComponent(run.runId)}`}>查看</Link></td>
-            </tr>)}</tbody>
+            <thead>
+              <tr>
+                <th>任务名称</th>
+                <th>状态</th>
+                <th>工作流</th>
+                <th>发起人</th>
+                <th>运行时长</th>
+                <th>结果</th>
+                <th aria-label="操作"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedRuns.map(run => (
+                <tr key={run.runId}>
+                  <td>
+                    <strong>{run.title || run.goal || '浏览器任务'}</strong>
+                    <small>{run.title ? run.goal : run.startUrl || run.runId}</small>
+                  </td>
+                  <td>
+                    <span className={`status-badge status-badge--${run.status}`}>
+                      {statusLabels[run.status] || run.status}
+                    </span>
+                  </td>
+                  {/* 列表接口尚未约定这三个展示字段，缺失时显示占位符 */}
+                  <td>{run.workflowName || '—'}</td>
+                  <td>{run.creatorName ? `${run.creatorName}（示例）` : '—'}</td>
+                  <td>{run.durationText || '—'}</td>
+                  <td className="muted">{{ succeeded: '成功', failed: '执行异常' }[run.status] || '—'}</td>
+                  <td>
+                    <Link className="table-link" to={`/runs/${encodeURIComponent(run.runId)}`}>查看</Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
           </table>
           {visibleRuns.length === 0 && <div className="task-empty"><h2>暂无{filter === 'all' ? '' : '此状态的'}任务</h2></div>}
         </div>
-        <footer className="task-list-footer">共 {visibleRuns.length} 条记录</footer>
+
+        {/*底部总结栏以及页码 */}
+        <footer className='task-list-footer'>
+          <span>共{visibleRuns.length}条记录</span>
+
+          <div className="pagination">
+              <button 
+                type="button" 
+                aria-label="上一项"
+                disabled = {currentPage === 1}
+                onClick={() => setCurrentPage(currentPage - 1)}
+              >
+                  <ChevronLeft size={16}/>
+              </button>
+
+              {/*动态生成页码按钮 */}
+              {pageNumbers.map(page => (
+                <button
+                  key={page}
+                  type="button"
+                  className={currentPage === page ? 'page-active' : ''}
+                  onClick={()=> setCurrentPage(page)}
+                >
+                  {page}
+                </button>
+              ))}
+              <button 
+                type="button" 
+                aria-label="下一项"
+                disabled = {currentPage >= totalPages}
+                onClick={() => setCurrentPage(currentPage + 1)}
+              >
+                <ChevronRight size={16}/>
+              </button>
+
+              <span className="page-size">10 条/页</span>
+          </div>
+        </footer>
       </section>
       {panelOpen && <aside className="create-panel" aria-labelledby="create-heading">
         <div className="panel-heading"><h2 id="create-heading">新建任务</h2><button className="close-button" aria-label="关闭新建任务" onClick={() => setPanelOpen(false)}>×</button></div>

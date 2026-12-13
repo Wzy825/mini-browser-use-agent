@@ -1,23 +1,64 @@
 import { Link, Routes, Route } from 'react-router-dom'
 import CreateRunPage from './pages/CreateRunPage'
 import RunDetailPage from './pages/RunDetailPage'
+import {List, House, PanelTop, Workflow, UserRound, ChartColumn, CircleUserRound, ChevronDown} from 'lucide-react'
 
 export default function App() {
+  //使用本地日期，分别取出年，月，日
+  const today = new Date()
+  const currentDate = [
+    today.getFullYear(),
+    //月份从0开始计数，所以需要加1
+    String(today.getMonth() + 1).padStart(2, '0'),
+    String(today.getDate()).padStart(2, '0')
+  ].join('-')
+
   return (
     <div className="app-shell">
       <header className="app-header">
         <Link className="brand" to="/"><span className="brand-mark">M</span> Mini Browser Use Agent</Link>
-        <span className="muted">Mock</span>
+        <div className="header-actions">
+          <time dateTime={currentDate}>{currentDate}</time>
+          <span className="header-divider" aria-hidden="true"/>
+          <span className="header-profile">
+            <CircleUserRound size={20} strokeWidth={1.8}/>
+            <span>Profile</span>
+            <ChevronDown size={20} strokeWidth={1.8}/>
+          </span>
+        </div>
       </header>
       <div className="app-body">
         <nav className="sidebar" aria-label="主导航">
           {/* 未实现页面只展示规划入口，不提供无效链接。 */}
-          <span className="nav-item unavailable">⌂ 首页 <small>待开发</small></span>
-          <Link className="nav-item selected" to="/">☷ 任务</Link>
-          <span className="nav-item unavailable">▣ 浏览器 <small>待开发</small></span>
-          <span className="nav-item unavailable">◇ 工作流 <small>待开发</small></span>
-          <span className="nav-item unavailable">◎ Profile <small>待开发</small></span>
-          <span className="nav-item unavailable">▥ 评测中心 <small>待开发</small></span>
+          <span className="nav-item unavailable">
+            <House size={20} strokeWidth={1.8}/>
+            <span>首页</span>
+            <small>待开发</small>
+          </span>
+          <Link className="nav-item selected" to="/">
+            <List size={20} strokeWidth={1.8}/>
+            <span>任务</span>
+          </Link>
+          <span className="nav-item unavailable">
+            <PanelTop size={20} strokeWidth={1.8}/>
+            <span>浏览器</span>
+            <small>待开发</small>
+          </span>
+          <span className="nav-item unavailable">
+            <Workflow size={20} strokeWidth={1.8}/>
+            <span>工作流</span>
+            <small>待开发</small>
+          </span>
+          <span className="nav-item unavailable">
+            <UserRound size={20} strokeWidth={1.8}/>
+            <span>Profile</span>
+            <small>待开发</small>
+          </span>
+          <span className="nav-item unavailable">
+            <ChartColumn size={20} strokeWidth={1.8}/>
+            <span>测评中心</span>
+            <small>待开发</small>
+          </span>
         </nav>
         <div className="app-content">
           <Routes>

@@ -1,3 +1,5 @@
+import { sampleRuns } from './sampleRuns.js'
+
 const STORAGE_KEY = 'mini-browser-use-agent:mock-runs'
 
 //调用方式与真实请求一致，即使这里没有网络请求
@@ -32,14 +34,18 @@ export async function createRun({ goal, startUrl }) {
 export function listRuns() {
   try {
     const runs = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
-    return Object.values(runs).reverse()
+    // 样例只在读取时合并，不写入用户的本地任务。
+    return [...sampleRuns, ...Object.values(runs).reverse()]
   } catch {
-    return []
+    return [...sampleRuns]
   }
 }
 
 // 每次从浏览器存储读取，刷新页面后仍能查询同一个任务。
 export async function getRun(runId) {
+  const sample = sampleRuns.find(run => run.runId === runId)
+  if (sample) return sample
+
   const runs = JSON.parse(
     localStorage.getItem(STORAGE_KEY) ?? '{}',
   )
