@@ -1,4 +1,5 @@
-import { Link, Routes, Route } from 'react-router-dom'
+import { Link, NavLink, Routes, Route } from 'react-router-dom'
+import HomePage from './pages/HomePage'
 import CreateRunPage from './pages/CreateRunPage'
 import RunDetailPage from './pages/RunDetailPage'
 import {List, House, PanelTop, Workflow, UserRound, ChartColumn, CircleUserRound, ChevronDown} from 'lucide-react'
@@ -30,15 +31,14 @@ export default function App() {
       <div className="app-body">
         <nav className="sidebar" aria-label="主导航">
           {/* 未实现页面只展示规划入口，不提供无效链接。 */}
-          <span className="nav-item unavailable">
+          <NavLink className="nav-item" to="/" end>
             <House size={20} strokeWidth={1.8}/>
             <span>首页</span>
-            <small>待开发</small>
-          </span>
-          <Link className="nav-item selected" to="/">
+          </NavLink>
+          <NavLink className="nav-item" to="/runs">
             <List size={20} strokeWidth={1.8}/>
             <span>任务</span>
-          </Link>
+          </NavLink>
           <span className="nav-item unavailable">
             <PanelTop size={20} strokeWidth={1.8}/>
             <span>浏览器</span>
@@ -62,9 +62,10 @@ export default function App() {
         </nav>
         <div className="app-content">
           <Routes>
-            <Route path="/" element={<CreateRunPage />} />
+            <Route path="/" element={<HomePage />} />
+            <Route path="/runs" element={<CreateRunPage />} />
             <Route path="/runs/:runId" element={<RunDetailPage />} />
-            <Route path="*" element={<div className="page-message"><h1>页面不存在</h1><Link to="/">返回任务</Link></div>} />
+            <Route path="*" element={<div className="page-message"><h1>页面不存在</h1><Link to="/runs">返回任务</Link></div>} />
           </Routes>
         </div>
       </div>

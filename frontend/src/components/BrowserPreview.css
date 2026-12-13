@@ -91,3 +91,17 @@
 .browser-preview__placeholder--failed p {
   color: #991b1b;
 }
+
+/* 浏览器实时预览画面 */
+.browser-preview__placeholder--failed button
+{
+  margin-top: 16px;
+}
+
+.browser-preview__image:not([hidden])
+{
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
