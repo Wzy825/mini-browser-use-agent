@@ -67,8 +67,9 @@ export default function RunDetailPage() {
     previewError = null
   } else if (previewExample === 'ready') {
     previewSession = {
-      sessionId: 'session_mock_001',
+      sessionId: 'session_fake',
       status: 'ready',
+      previewUrl:'ws://127.0.0.1:8099/ws'
     }
     previewError = null
   } else if (previewExample === 'failed') {

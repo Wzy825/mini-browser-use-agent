@@ -3,7 +3,7 @@ import { sampleRuns } from './sampleRuns.js'
 const STORAGE_KEY = 'mini-browser-use-agent:mock-runs'
 
 //调用方式与真实请求一致，即使这里没有网络请求
-export async function createRun({ goal, startUrl }) {
+export async function createRun({ goal, startUrl }, mockSettings) {
   const runs = JSON.parse(
     //首次没有存储内容时，使用空对象
     localStorage.getItem(STORAGE_KEY) ?? '{}',
@@ -16,6 +16,7 @@ export async function createRun({ goal, startUrl }) {
     // 本地展示元数据，不代表真实接口增加了这些响应字段。
     goal,
     startUrl,
+    mockSettings,
     createdAt: new Date().toISOString(),
     status: 'pending',
     session: null,

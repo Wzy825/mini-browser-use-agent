@@ -1,10 +1,52 @@
 import { useState } from 'react'
-import { Plus, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react'
+import {
+  Plus, RefreshCw, ChevronLeft, ChevronRight, ChevronDown, X, Play,
+  UserRound, Table2, Clock3, SquarePlay, ShieldCheck,
+} from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { createRun, listRuns } from '../mocks/runs'
 import './CreateRunPage.css'
 
 const statusLabels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' }
+
+// 下拉选项仅用于本地样例，真实配置以后端接口为准。
+const fields = [
+  { name: 'profile', label: 'Profile', icon: UserRound, options: ['通用助手（默认）', '调研助手'] },
+  { name: 'format', label: '输出格式', icon: Table2, options: ['结构化表格（Markdown）', '纯文本', 'JSON'] },
+  { name: 'timeLimit', label: '运行时限', icon: Clock3, options: ['30 分钟', '15 分钟', '60 分钟'] },
+]
+
+function TaskSwitch({ name, icon: Icon, label, description }) {
+  return (
+    <label className="task-switch">
+      <Icon size={20} aria-hidden="true" />
+      <span>
+        <strong>{label}</strong>
+        <small>{description}</small>
+      </span>
+      <input type="checkbox" role="switch" name={name} defaultChecked />
+    </label>
+  )
+}
+
+function TaskGoal() {
+  const [goal, setGoal] = useState('')
+
+  return (
+    <div className="form-field">
+      <label htmlFor="goal">任务目标 <span>*</span></label>
+      <div className="goal-input">
+        <textarea
+          id="goal" name="goal" required maxLength={1000}
+          placeholder="请输入任务目标"
+          value={goal}
+          onChange={event => setGoal(event.target.value)}
+        />
+        <span>{goal.length} / 1000</span>
+      </div>
+    </div>
+  )
+}
 
 export default function CreateRunPage() {
   const navigate = useNavigate()
@@ -43,7 +85,14 @@ export default function CreateRunPage() {
     setSubmitting(true)
     setError('')
     try {
-      const created = await createRun({ goal, startUrl })
+      // 第二个参数仅供 Mock 保存，不改变 POST /runs 的请求体。
+      const created = await createRun({ goal, startUrl }, {
+        profile: formData.get('profile'),
+        format: formData.get('format'),
+        timeLimit: formData.get('timeLimit'),
+        record: formData.has('record'),
+        confirmSensitive: formData.has('confirmSensitive'),
+      })
       navigate(`/runs/${encodeURIComponent(created.runId)}`)
     } catch (error) {
       setError(error.message || '创建失败，请稍后重试')
@@ -181,12 +230,43 @@ export default function CreateRunPage() {
         </footer>
       </section>
       {panelOpen && <aside className="create-panel" aria-labelledby="create-heading">
-        <div className="panel-heading"><h2 id="create-heading">新建任务</h2><button className="close-button" aria-label="关闭新建任务" onClick={() => setPanelOpen(false)}>×</button></div>
+        <div className="panel-heading">
+          <h2 id="create-heading">新建任务</h2>
+          <button className="close-button" aria-label="关闭新建任务" onClick={() => setPanelOpen(false)}>
+            <X size={20} />
+          </button>
+        </div>
         <form className="create-form" onSubmit={handleSubmit} aria-busy={submitting}>
-          <div className="form-field"><label htmlFor="goal">任务目标 <span>*</span></label><textarea name="goal" id="goal" required rows={6} /></div>
-          <div className="form-field"><label htmlFor="startUrl">测试页地址 <span>*</span></label><input id="startUrl" name="startUrl" type="url" required placeholder="https://example.test/demo" /></div>
+          <TaskGoal />
+          <div className="form-field">
+            <label htmlFor="startUrl">测试页地址 <span>*</span></label>
+            <input id="startUrl" name="startUrl" type="url" required placeholder="https://example.test/demo" />
+          </div>
+          {fields.map(({ name, label, icon: Icon, options }) => (
+            <div key={name} className="form-field">
+              <label htmlFor={name}>{label} <span>*</span></label>
+              <div className="task-select">
+                <Icon size={18} aria-hidden="true" />
+                <select id={name} name={name} required>
+                  {options.map(option => <option key={option}>{option}</option>)}
+                </select>
+                <ChevronDown size={17} aria-hidden="true" />
+              </div>
+            </div>
+          ))}
+          <div>
+            <TaskSwitch name="record" icon={SquarePlay} label="保存录像"
+              description="记录任务执行过程，便于回放与复盘" />
+            <TaskSwitch name="confirmSensitive" icon={ShieldCheck} label="敏感操作前确认"
+              description="涉及登录、支付、下单等敏感操作时暂停并确认" />
+          </div>
           {error && <p className="inline-error" role="alert">{error}</p>}
-          <div className="form-submit"><button className="primary-button" type="submit" disabled={submitting}>{submitting ? '正在创建…' : '▷ 运行任务'}</button></div>
+          <div className="form-submit">
+            <button className="primary-button" type="submit" disabled={submitting}>
+              <Play size={21} aria-hidden="true" />
+              {submitting ? '正在创建…' : '运行任务'}
+            </button>
+          </div>
         </form>
       </aside>}
     </main>
