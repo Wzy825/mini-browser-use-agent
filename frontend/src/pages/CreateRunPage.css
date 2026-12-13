@@ -486,6 +486,7 @@
 
   /* 右侧创建面板与表单 */
   .create-panel {
+    grid-row: 1;
     border-left: 0;
     border-top: 1px solid var(--border);
   }

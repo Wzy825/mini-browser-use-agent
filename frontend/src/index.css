@@ -157,7 +157,11 @@ h3 {
   margin-left: auto;
 }
 
-.selected {
+.nav-item[href] {
+  color: inherit;
+}
+
+.nav-item[aria-current="page"] {
   background: #fae9dd;
   color: #bd460e;
   font-weight: 600;
@@ -263,6 +267,7 @@ h3 {
   }
 
   .sidebar {
+    display: flex;
     width: 100%;
     padding: 8px 12px;
     border-right: 0;
@@ -270,6 +275,11 @@ h3 {
   }
 
   .sidebar .unavailable {
+    display: none;
+  }
+
+  .header-actions time,
+  .header-divider {
     display: none;
   }
 

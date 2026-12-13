@@ -55,7 +55,7 @@ export default function RunDetailPage() {
     return <div className="page-message" role="status">正在加载任务…</div>
   }
   if(error) {
-    return <div className="page-message"><h1>无法加载任务</h1><p role="alert" className="inline-error">{error}</p><Link to="/">← 返回任务列表</Link></div>
+    return <div className="page-message"><h1>无法加载任务</h1><p role="alert" className="inline-error">{error}</p><Link to="/runs">← 返回任务列表</Link></div>
   }
 
   // 默认展示任务查询结果；切换样例时只替换传给预览组件的数据。
@@ -82,7 +82,7 @@ export default function RunDetailPage() {
 
   return (
     <main className="run-detail-page">
-      <Link className="breadcrumb" to="/">← 任务 / 任务详情</Link>
+      <Link className="breadcrumb" to="/runs">← 任务 / 任务详情</Link>
       <header className="run-heading">
         <h1>{run.goal || '浏览器任务'}</h1>
         <span className={`status-badge status-badge--${run.status}`}>
