@@ -55,6 +55,21 @@ func (r *FakeRunRepository) GetByID(
 	return r.run, nil
 }
 
+
+func (r *FakeRunRepository) UpdateStatus(
+	ctx context.Context,
+	runID string,
+	status RunStatus,
+) error {
+	if r.run == nil || r.run.RunID != runID {
+		return ErrRunNotFound
+	}
+
+	r.run.Status = status
+	return nil
+}
+
+
 // 创建测试用的 Gin Router。
 func setupTestRouter(repo *FakeRunRepository) *gin.Engine {
 	gin.SetMode(gin.TestMode)

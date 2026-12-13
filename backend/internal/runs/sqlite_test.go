@@ -507,3 +507,56 @@ func TestSQLiteRunRepository_UpdateSessionNotFound(t *testing.T) {
         t.Fatalf("expected ErrRunNotFound, got %v", err)
     }
 }
+
+
+func TestSQLiteRunRepository_UpdateStatus(t *testing.T) {
+	// 1. 初始化临时数据库
+	dbPath := filepath.Join(t.TempDir(), "agent.db")
+
+	db, err := OpenSQLite(dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLite() failed: %v", err)
+	}
+	defer db.Close()
+
+	// 2. 创建 Repository
+	repo := NewSQLiteRunRepository(db)
+	ctx := context.Background()
+
+	// 3. 创建一个初始状态为 pending 的 Run
+	run := &Run{
+		RunID:     "run_001",
+		Goal:      "读取网页标题",
+		StartURL:  "https://example.com",
+		Status:    RunStatusPending,
+		CreatedAt: time.Now().UTC(),
+	}
+
+	if err := repo.Create(ctx, run); err != nil {
+		t.Fatalf("Create() failed: %v", err)
+	}
+
+	// 4. 更新 Run 状态为 running
+	if err := repo.UpdateStatus(
+		ctx,
+		run.RunID,
+		RunStatusRunning,
+	); err != nil {
+		t.Fatalf("UpdateStatus() failed: %v", err)
+	}
+
+	// 5. 重新查询 Run
+	got, err := repo.GetByID(ctx, run.RunID)
+	if err != nil {
+		t.Fatalf("GetByID() failed: %v", err)
+	}
+
+	// 6. 验证状态
+	if got.Status != RunStatusRunning {
+		t.Errorf(
+			"Status: want %s, got %s",
+			RunStatusRunning,
+			got.Status,
+		)
+	}
+}

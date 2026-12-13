@@ -27,9 +27,9 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 ## 队友怎样接入业务模块
 
-以浏览器 Session 为例，开始实现时在 `internal/session/` 建包，在包内编写会话逻辑、HTTP 处理函数和相应测试。在 `internal/server/router.go` 注册新路由，把请求交给该包。需要在所有请求之间共享的对象（例如会话管理器），启动时创建一次并交给处理函数。其他模块按同样的方式接入。
+浏览器操作与会话放在 `internal/browser/`，Agent 任务与工作流放在 `internal/agent/`，录制、产物与评测放在 `internal/evaluation/`。各负责人在自己的包内实现。需要向前端提供 HTTP 接口时，在 `internal/server/router.go` 注册路由，并接入对应模块。
 
-组内先约定每个接口的方法、路径、请求字段、成功和失败响应，再各自在模块里开发。任务执行模块可以用 Session 模块提供的操作取得浏览器连接。
+开发顺序、模块职责和首轮输入输出样例见 [Agent 开发与联调方案](../docs/Agent开发与联调方案.md)。
 
 ## 运行检查
 

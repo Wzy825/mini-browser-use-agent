@@ -244,3 +244,39 @@ func (r *SQLiteRunRepository) UpdateSession(
 
     return nil
 }
+
+func (r *SQLiteRunRepository) UpdateStatus(
+	ctx context.Context,
+	runID string,
+	status RunStatus,
+) error {
+	const query = `
+		UPDATE runs
+		SET
+			status = ?,
+			updated_at = ?
+		WHERE run_id = ?
+	`
+
+	result, err := r.db.ExecContext(
+		ctx,
+		query,
+		status,
+		time.Now().UTC().Format(time.RFC3339Nano),
+		runID,
+	)
+
+	if err != nil {
+		return fmt.Errorf("update run status: %w", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("get affected rows: %w", err)
+	}
+
+	if rowsAffected == 0 {
+		return ErrRunNotFound
+	}
+	return nil
+}
