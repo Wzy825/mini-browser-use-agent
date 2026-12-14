@@ -25,6 +25,8 @@ type Deps struct {
 	// DELETE /api/v1/profiles/{id}
 	// 实现方持 browser.ProfileStore，调 browser.DeleteProfile(store, projectID, id, time.Now())。
 	DeleteProfile func(projectID, profileID string) (browser.DeleteProfileResp, error)
+	// 会话管理（L2）。nil 时 /sessions 相关路由返回 501。
+	Sessions *browser.Manager
 }
 
 func NewRouter(deps ...Deps) *gin.Engine {
@@ -55,6 +57,13 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	r.PATCH("/api/v1/profiles/:id", d.adapt(d.handleRenameProfile))
 	r.DELETE("/api/v1/profiles/:id", d.adapt(d.handleDeleteProfile))
 
+	// 会话：建 / 查 / 停
+	r.POST("/api/v1/sessions", d.adapt(d.handleCreateSession))
+	r.GET("/api/v1/sessions/:id", d.adapt(d.handleGetSession))
+	r.PATCH("/api/v1/sessions/:id", d.adapt(d.handleStopSession))
+
+	r.POST("/api/v1/sessions/:id/observe", d.adapt(d.handleObserve))
+	r.POST("/api/v1/sessions/:id/act", d.adapt(d.handleAct))
 	// 框架级兜底：404/405 也返回统一 JSON，别让前端拿到 "404 page not found" 纯文本。
 	// 这两个码是框架级的，不进浏览器业务码表（不参与 Retryable/KnownCode）。
 	r.NoRoute(func(c *gin.Context) {

@@ -4,6 +4,7 @@ package browser
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 )
 
@@ -71,6 +72,12 @@ func (r CreateSessionReq) Validate() error {
 	}
 	if err := r.Viewport.WithDefaults().Valid(); err != nil {
 		return fmt.Errorf("%s: %v", ErrInvalidInput, err)
+	}
+	if r.StartURL != "" {
+		u, err := url.Parse(r.StartURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("%s: start_url 必须是带主机名的 http/https 地址", ErrInvalidInput)
+		}
 	}
 	return nil
 }

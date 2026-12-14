@@ -1,0 +1,231 @@
+package browser
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"sync"
+	"time"
+
+	"minibrowser/backend/internal/browser/cdp"
+)
+
+const (
+	SessionIdleTTL     = 120 * time.Second // 硬上限：这么久没任何操作就回收
+	SessionStartBudget = 20 * time.Second  // 建会话预算（P95 ≤20s）
+	SessionStopBudget  = 5 * time.Second   // 等浏览器退出的上限
+)
+
+// Session 一台会话 = 一个浏览器进程 + 一条 CDP 连接 + 一个首屏。
+type Session struct {
+	ID       string
+	Created  time.Time
+	Viewport Viewport
+
+	mu        sync.RWMutex
+	state     string // running / starting / stopped / failed（常量在 contract.go）
+	reason    string // failed / stopped 的原因
+	lastTouch time.Time
+
+	chrome  *Chrome
+	cdp     *cdp.Client
+	pageID  string // 首屏 targetId
+	pageSID string // 首屏 sessionId（Page/Runtime/Input 都用它）
+
+	stopOnce sync.Once
+	obsMu    sync.Mutex
+	elemByID map[string]int
+}
+
+type SessionOptions struct {
+	Viewport    Viewport
+	StartURL    string
+	Headful     bool
+	UserDataDir string
+}
+
+// NewSession 建会话：起浏览器 → 连 CDP → 拿首屏 → 定视口。
+// 任何一步失败都必须把已起的进程收掉，不能留孤儿。
+func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
+	s := &Session{
+		ID:        newSessionID(),
+		Created:   time.Now(),
+		state:     SessionStarting,
+		lastTouch: time.Now(),
+		Viewport:  opts.Viewport.WithDefaults(),
+	}
+
+	startCtx, cancel := context.WithTimeout(ctx, SessionStartBudget)
+	defer cancel()
+
+	// ① 起浏览器
+	ch, err := LaunchChrome(startCtx, ChromeOptions{
+		UserDataDir: opts.UserDataDir,
+		Headful:     opts.Headful,
+		StartURL:    opts.StartURL,
+	})
+	if err != nil {
+		s.fail(ErrSessionNotReady, "启动浏览器失败: "+err.Error())
+		return nil, NewCodeError(ErrSessionNotReady, s.Reason())
+	}
+
+	// ② 连 CDP
+	c, err := ConnectCDP(startCtx, ch.WSURL())
+	if err != nil {
+		_ = ch.Close()
+		s.fail(ErrSessionNotReady, "连接浏览器失败: "+err.Error())
+		return nil, err
+	}
+	s.chrome, s.cdp = ch, c
+
+	// ③ 拿首屏
+	pageID, pageSID, err := firstPage(startCtx, c)
+	if err != nil || pageSID == "" {
+		s.Stop("初始化首屏失败")
+		s.fail(ErrSessionNotReady, "初始化首屏失败")
+		return nil, NewCodeError(ErrSessionNotReady, "初始化首屏失败")
+	}
+	s.pageID, s.pageSID = pageID, pageSID
+
+	// ④ 定视口（坐标基准，必须建会话时就定死）
+	if err := SetViewport(startCtx, c, pageSID, s.Viewport); err != nil {
+		s.Stop("设置视口失败")
+		s.fail(ErrSessionNotReady, "设置视口失败: "+err.Error())
+		return nil, NewCodeError(ErrSessionNotReady, "设置视口失败: "+err.Error())
+	}
+	// 起始网址用 CDP 导航，不走命令行参数（防止被当成 Chrome 开关）
+	if opts.StartURL != "" {
+		_ = c.Call(startCtx, pageSID, "Page.enable", nil, nil)
+		if err := c.Call(startCtx, pageSID, "Page.navigate",
+			map[string]any{"url": opts.StartURL}, nil); err != nil {
+			s.Stop("打开起始网址失败")
+			s.fail(ErrSessionNotReady, "打开起始网址失败: "+err.Error())
+			return nil, NewCodeError(ErrSessionNotReady, "打开起始网址失败: "+err.Error())
+		}
+		// 等页面加载完（最多 10 秒）
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			var r struct {
+				Result struct {
+					Value string `json:"value"`
+				} `json:"result"`
+			}
+			if err := c.Call(startCtx, pageSID, "Runtime.evaluate", map[string]any{
+				"expression": "document.readyState", "returnByValue": true,
+			}, &r); err == nil && r.Result.Value == "complete" {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	s.mu.Lock()
+	s.state = SessionRunning
+	s.lastTouch = time.Now()
+	s.mu.Unlock()
+	return s, nil
+}
+
+// Stop 停会话，幂等：调多少次都只真正执行一次。
+//
+// 顺序很关键：先 Browser.close 让浏览器自己落盘（cookie / 历史），
+// 再关连接，最后才 kill。直接 kill 会让 Profiles 复用率归零。
+func (s *Session) Stop(reason string) {
+	s.stopOnce.Do(func() {
+		if s.cdp != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), SessionStopBudget)
+			// Browser.close 的响应通常等不到（进程先退），失败忽略
+			_ = s.cdp.Call(ctx, "", "Browser.close", nil, nil)
+			cancel()
+			s.cdp.Close()
+		}
+		if s.chrome != nil {
+			_ = s.chrome.Close()
+		}
+		s.mu.Lock()
+		s.state = SessionStopped
+		s.reason = reason
+		s.mu.Unlock()
+	})
+}
+
+// Touch 每次有效操作调一次，用来续命（空闲超时靠它）。
+func (s *Session) Touch() {
+	s.mu.Lock()
+	s.lastTouch = time.Now()
+	s.mu.Unlock()
+}
+
+func (s *Session) State() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state
+}
+
+func (s *Session) Reason() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.reason
+}
+
+func (s *Session) PageSession() string { return s.pageSID }
+func (s *Session) PageTarget() string  { return s.pageID }
+func (s *Session) CDP() *cdp.Client    { return s.cdp }
+
+func (s *Session) IdleFor() time.Duration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return time.Since(s.lastTouch)
+}
+
+func (s *Session) fail(code, msg string) {
+	s.mu.Lock()
+	s.state = SessionFailed
+	s.reason = code + ": " + msg
+	s.mu.Unlock()
+}
+
+// firstPage 拿第一个 page target 并 attach（扁平模式）。
+func firstPage(ctx context.Context, c *cdp.Client) (targetID, sessionID string, err error) {
+	var ts struct {
+		TargetInfos []struct {
+			TargetID string `json:"targetId"`
+			Type     string `json:"type"`
+			URL      string `json:"url"`
+		} `json:"targetInfos"`
+	}
+	if err = c.Call(ctx, "", "Target.getTargets", nil, &ts); err != nil {
+		return "", "", err
+	}
+
+	// 优先 about:blank，避开 Edge 的 sync-confirmation 弹窗
+	for _, t := range ts.TargetInfos {
+		if t.Type != "page" {
+			continue
+		}
+		if t.URL == "about:blank" {
+			targetID = t.TargetID
+			break
+		}
+		if targetID == "" {
+			targetID = t.TargetID
+		}
+	}
+	if targetID == "" {
+		return "", "", nil
+	}
+
+	var att struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err = c.Call(ctx, "", "Target.attachToTarget",
+		map[string]any{"targetId": targetID, "flatten": true}, &att); err != nil {
+		return "", "", err
+	}
+	return targetID, att.SessionID, nil
+}
+
+func newSessionID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "ses_" + hex.EncodeToString(b[:])
+}
