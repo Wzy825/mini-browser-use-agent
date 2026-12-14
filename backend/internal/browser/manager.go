@@ -10,11 +10,20 @@ import (
 type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
+	byKey    map[string]*Session     // client_request_id → 会话（幂等复用）
+	inflight map[string]*inflightReq // 正在创建的同键请求
 	closed   bool
-	ttl      time.Duration
-	gcEvery  time.Duration
-	stopGC   context.CancelFunc
-	gcDone   chan struct{}
+
+	ttl     time.Duration
+	gcEvery time.Duration
+	stopGC  context.CancelFunc
+	gcDone  chan struct{}
+}
+
+type inflightReq struct {
+	done chan struct{}
+	sess *Session
+	err  error
 }
 
 func NewManager(ttl time.Duration) *Manager {
@@ -23,6 +32,8 @@ func NewManager(ttl time.Duration) *Manager {
 	}
 	return &Manager{
 		sessions: map[string]*Session{},
+		byKey:    map[string]*Session{},
+		inflight: map[string]*inflightReq{},
 		ttl:      ttl,
 		gcEvery:  10 * time.Second,
 	}
@@ -44,13 +55,14 @@ func (m *Manager) Close() {
 	}
 
 	m.mu.Lock()
-	m.mu.Lock()
-	m.closed = true // ← 新增
+	m.closed = true
 	list := make([]*Session, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		list = append(list, s)
 	}
 	m.sessions = map[string]*Session{}
+	m.byKey = map[string]*Session{}
+	m.inflight = map[string]*inflightReq{}
 	m.mu.Unlock()
 
 	for _, s := range list {
@@ -59,21 +71,71 @@ func (m *Manager) Close() {
 }
 
 // Create 建一台会话并登记。
-func (m *Manager) Create(ctx context.Context, opts SessionOptions) (*Session, error) {
-	s, err := NewSession(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-
+func (m *Manager) Create(ctx context.Context, key string, opts SessionOptions) (*Session, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		s.Stop("服务已关闭")
 		return nil, NewCodeError(ErrSessionNotReady, "服务正在关闭")
 	}
-	m.sessions[s.ID] = s
+	// 已建过：返回同一台（幂等）
+	if s, ok := m.byKey[key]; ok {
+		m.mu.Unlock()
+		return s, nil
+	}
+	// 同键正在创建：等它完成，不再开第二台
+	if inf, ok := m.inflight[key]; ok {
+		m.mu.Unlock()
+		<-inf.done
+		return inf.sess, inf.err
+	}
+	inf := &inflightReq{done: make(chan struct{})}
+	m.inflight[key] = inf
 	m.mu.Unlock()
-	return s, nil
+
+	s, err := NewSession(ctx, opts)
+
+	m.mu.Lock()
+	delete(m.inflight, key)
+	var toStop *Session
+	if err == nil {
+		if m.closed {
+			toStop = s
+			s = nil
+			err = NewCodeError(ErrSessionNotReady, "服务正在关闭")
+		} else {
+			m.sessions[s.ID] = s
+			m.byKey[key] = s
+		}
+	}
+	inf.sess, inf.err = s, err
+	m.mu.Unlock()
+
+	if toStop != nil {
+		toStop.Stop("服务已关闭")
+	}
+	close(inf.done)
+	return s, err
+}
+
+// Stop 停会话并从表里摘掉。
+// 注意：重复停同一台会返回 session_not_found —— 这让客户端能区分"第一次成功"和"已经被回收"。
+func (m *Manager) Stop(id, reason string) error {
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	if ok {
+		delete(m.sessions, id)
+		for k, v := range m.byKey {
+			if v == s {
+				delete(m.byKey, k)
+			}
+		}
+	}
+	m.mu.Unlock()
+	if !ok {
+		return NewCodeError(ErrSessionNotFound, "会话不存在: "+id)
+	}
+	s.Stop(reason)
+	return nil
 }
 
 // Get 查一台会话。不存在返回 session_not_found。
@@ -85,23 +147,6 @@ func (m *Manager) Get(id string) (*Session, error) {
 		return nil, NewCodeError(ErrSessionNotFound, "会话不存在: "+id)
 	}
 	return s, nil
-}
-
-// Stop 停会话并从表里摘掉。
-// 注意：重复停同一台会返回 session_not_found —— 这让客户端能区分"第一次成功"和"已经被回收"。
-func (m *Manager) Stop(id, reason string) error {
-	m.mu.Lock()
-	s, ok := m.sessions[id]
-	if ok {
-		delete(m.sessions, id)
-	}
-	m.mu.Unlock()
-
-	if !ok {
-		return NewCodeError(ErrSessionNotFound, "会话不存在: "+id)
-	}
-	s.Stop(reason)
-	return nil
 }
 
 // SessionView 对外暴露的会话视图（不含 CDP 句柄）。
@@ -169,6 +214,11 @@ func (m *Manager) sweep() {
 		}
 		if s.IdleFor() > m.ttl {
 			delete(m.sessions, id)
+			for k, v := range m.byKey {
+				if v == s {
+					delete(m.byKey, k)
+				}
+			}
 			dead = append(dead, s)
 		}
 	}

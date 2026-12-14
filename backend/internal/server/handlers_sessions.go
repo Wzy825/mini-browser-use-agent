@@ -15,25 +15,20 @@ func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body struct {
-		ClientRequestID string           `json:"client_request_id"`
-		ProjectID       string           `json:"project_id"`
-		TimeoutMinutes  int              `json:"timeout_minutes"`
-		StartURL        string           `json:"start_url"`
-		URL             string           `json:"url"` // 兼容旧写法
-		Viewport        browser.Viewport `json:"viewport"`
+	var req browser.CreateSessionReq
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeCode(w, browser.ErrInvalidInput, "请求体不是合法 JSON")
+		return
 	}
-	if r.Body != nil {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+	if err := req.Validate(); err != nil {
+		writeCode(w, browser.ErrInvalidInput, err.Error())
+		return
 	}
-	start := body.StartURL
-	if start == "" {
-		start = body.URL
-	}
+	req = req.Normalized()
 
-	s, err := d.Sessions.Create(r.Context(), browser.SessionOptions{
-		StartURL: start,
-		Viewport: body.Viewport,
+	s, err := d.Sessions.Create(r.Context(), req.ClientRequestID, browser.SessionOptions{
+		StartURL: req.StartURL,
+		Viewport: req.Viewport,
 	})
 	if err != nil {
 		writeCodeError(w, err)
@@ -42,11 +37,10 @@ func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusAccepted, browser.CreateSessionResp{
 		SessionID:   s.ID,
-		Status:      s.State(), // 同步创建，直接是 running
+		Status:      s.State(), // 仍是 running，等罗权确认后再议
 		PollAfterMS: 0,
 	})
 }
-
 func (d Deps) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
