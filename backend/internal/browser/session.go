@@ -33,6 +33,8 @@ type Session struct {
 	pageSID string // 首屏 sessionId（Page/Runtime/Input 都用它）
 
 	stopOnce sync.Once
+	obsMu    sync.Mutex
+	elemByID map[string]int
 }
 
 type SessionOptions struct {
@@ -91,7 +93,6 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		s.fail(ErrSessionNotReady, "设置视口失败: "+err.Error())
 		return nil, NewCodeError(ErrSessionNotReady, "设置视口失败: "+err.Error())
 	}
-
 	s.mu.Lock()
 	s.state = SessionRunning
 	s.lastTouch = time.Now()

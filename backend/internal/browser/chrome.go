@@ -45,9 +45,21 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 
 	dir := opts.UserDataDir
 	if dir == "" {
-		d, err := os.MkdirTemp("", "mba-chrome-")
+		base := os.Getenv("MBA_TMP_DIR")
+		if base == "" {
+			base = os.TempDir()
+		}
+		d, err := os.MkdirTemp(base, "mba-chrome-")
 		if err != nil {
-			return nil, fmt.Errorf("建临时 profile 目录失败: %w", err)
+			// %TEMP% 写不进去（Windows 上权限偶发被拒）：退到工作目录下的 _tmp
+			if wd, e2 := os.Getwd(); e2 == nil {
+				fallback := filepath.Join(wd, "_tmp")
+				_ = os.MkdirAll(fallback, 0o755)
+				d, err = os.MkdirTemp(fallback, "mba-chrome-")
+			}
+			if err != nil {
+				return nil, fmt.Errorf("建临时 profile 目录失败: %w", err)
+			}
 		}
 		dir = d
 	}
@@ -64,6 +76,7 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 		"--no-default-browser-check",
 		"--disable-gpu",
 		"--allow-pre-commit-input", // Q6：导航后立刻点的输入不丢
+		"--no-sandbox",
 	}
 	if !opts.Headful {
 		args = append(args, "--headless=new") // 旧版 --headless 的 screencast 帧率极低
@@ -73,7 +86,7 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 		args = append(args, opts.StartURL)
 	}
 
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.Command(bin, args...)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("启动浏览器失败: %w", err)
 	}
@@ -119,7 +132,7 @@ func findChromeBinary() (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("没找到 Chrome/Edge，请用 CHROME_PATH 指定可执行文件")
+	return "", fmt.Errorf("没找到 Chrome/Edge,请用 CHROME_PATH 指定可执行文件")
 }
 
 // waitDevToolsActivePort 轮询那张"纸条"。文件长这样（两行）：
@@ -145,7 +158,7 @@ func waitDevToolsActivePort(path string, timeout time.Duration) (port, wsPath st
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return "", "", fmt.Errorf("等 DevToolsActivePort 超时（%s）：浏览器没起来，或 profile 目录里有旧文件", timeout)
+	return "", "", fmt.Errorf("等 DevToolsActivePort 超时（%s):浏览器没起来,或 profile 目录里有旧文件", timeout)
 }
 
 // IsPortOpen 供排障：确认 CDP 端口真的在听。

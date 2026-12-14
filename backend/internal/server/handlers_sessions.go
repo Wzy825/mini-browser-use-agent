@@ -1,0 +1,161 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"minibrowser/backend/internal/browser"
+)
+
+func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	if d.Sessions == nil {
+		notImplemented(w, "创建会话")
+		return
+	}
+
+	var body struct {
+		URL      string           `json:"url"`
+		Viewport browser.Viewport `json:"viewport"`
+	}
+	if r.Body != nil {
+		// 空 body 允许：建会话不需要参数
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+	}
+
+	s, err := d.Sessions.Create(r.Context(), browser.SessionOptions{
+		StartURL: body.URL,
+		Viewport: body.Viewport,
+	})
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+
+	v, err := d.Sessions.View(s.ID)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":         v.ID,
+		"state":      v.State,
+		"reason":     v.Reason,
+		"viewport":   v.Viewport,
+		"created_at": v.CreatedAt,
+		"page": map[string]any{
+			"target_id":  s.PageTarget(),
+			"session_id": s.PageSession(),
+		},
+	})
+}
+
+func (d Deps) handleGetSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	if d.Sessions == nil {
+		notImplemented(w, "查询会话")
+		return
+	}
+	v, err := d.Sessions.View(id)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (d Deps) handleStopSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	if d.Sessions == nil {
+		notImplemented(w, "停止会话")
+		return
+	}
+	if err := d.Sessions.Stop(id, "客户端请求"); err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":    id,
+		"state": browser.SessionStopped,
+	})
+}
+func (d Deps) handleObserve(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	if d.Sessions == nil {
+		notImplemented(w, "页面观察")
+		return
+	}
+
+	var req browser.ObserveReq
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeCode(w, browser.ErrInvalidInput, "请求体不是合法 JSON")
+		return
+	}
+	if err := req.Validate(); err != nil {
+		// Validate 返回的是 fmt.Errorf("<code>: ...")，不是 CodeError
+		writeCode(w, browser.ErrInvalidInput, err.Error())
+		return
+	}
+
+	s, err := d.Sessions.Get(id)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	snap, err := s.Observe(r.Context(), req.StepNo)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+func (d Deps) handleAct(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	if d.Sessions == nil {
+		notImplemented(w, "动作执行")
+		return
+	}
+
+	var req browser.ActReq
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeCode(w, browser.ErrInvalidInput, "请求体不是合法 JSON")
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeCode(w, browser.ErrInvalidInput, err.Error())
+		return
+	}
+
+	s, err := d.Sessions.Get(id)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+
+	resp, err := s.Act(r.Context(), req)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	// 回执本身也要过契约校验：拼错了宁可 500，也别把错回执发给上层
+	if err := resp.Validate(); err != nil {
+		writeCodeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
