@@ -76,7 +76,6 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 		"--no-default-browser-check",
 		"--disable-gpu",
 		"--allow-pre-commit-input", // Q6：导航后立刻点的输入不丢
-
 	}
 	if os.Getenv("MBA_CHROME_NO_SANDBOX") == "1" {
 		args = append(args, "--no-sandbox")
@@ -85,9 +84,6 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 		args = append(args, "--headless=new") // 旧版 --headless 的 screencast 帧率极低
 	}
 	args = append(args, opts.ExtraArgs...)
-	if opts.StartURL != "" {
-		args = append(args, opts.StartURL)
-	}
 
 	cmd := exec.Command(bin, args...)
 	if err := cmd.Start(); err != nil {

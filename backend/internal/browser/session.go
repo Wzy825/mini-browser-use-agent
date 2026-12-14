@@ -93,6 +93,31 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		s.fail(ErrSessionNotReady, "设置视口失败: "+err.Error())
 		return nil, NewCodeError(ErrSessionNotReady, "设置视口失败: "+err.Error())
 	}
+	// 起始网址用 CDP 导航，不走命令行参数（防止被当成 Chrome 开关）
+	if opts.StartURL != "" {
+		_ = c.Call(startCtx, pageSID, "Page.enable", nil, nil)
+		if err := c.Call(startCtx, pageSID, "Page.navigate",
+			map[string]any{"url": opts.StartURL}, nil); err != nil {
+			s.Stop("打开起始网址失败")
+			s.fail(ErrSessionNotReady, "打开起始网址失败: "+err.Error())
+			return nil, NewCodeError(ErrSessionNotReady, "打开起始网址失败: "+err.Error())
+		}
+		// 等页面加载完（最多 10 秒）
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			var r struct {
+				Result struct {
+					Value string `json:"value"`
+				} `json:"result"`
+			}
+			if err := c.Call(startCtx, pageSID, "Runtime.evaluate", map[string]any{
+				"expression": "document.readyState", "returnByValue": true,
+			}, &r); err == nil && r.Result.Value == "complete" {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
 	s.mu.Lock()
 	s.state = SessionRunning
 	s.lastTouch = time.Now()
