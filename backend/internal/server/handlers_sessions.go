@@ -3,7 +3,9 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
+	// ← 新增
 	"minibrowser/backend/internal/browser"
 )
 
@@ -14,16 +16,23 @@ func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		URL      string           `json:"url"`
-		Viewport browser.Viewport `json:"viewport"`
+		ClientRequestID string           `json:"client_request_id"`
+		ProjectID       string           `json:"project_id"`
+		TimeoutMinutes  int              `json:"timeout_minutes"`
+		StartURL        string           `json:"start_url"`
+		URL             string           `json:"url"` // 兼容旧写法
+		Viewport        browser.Viewport `json:"viewport"`
 	}
 	if r.Body != nil {
-		// 空 body 允许：建会话不需要参数
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+	}
+	start := body.StartURL
+	if start == "" {
+		start = body.URL
 	}
 
 	s, err := d.Sessions.Create(r.Context(), browser.SessionOptions{
-		StartURL: body.URL,
+		StartURL: start,
 		Viewport: body.Viewport,
 	})
 	if err != nil {
@@ -31,21 +40,10 @@ func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	v, err := d.Sessions.View(s.ID)
-	if err != nil {
-		writeCodeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"id":         v.ID,
-		"state":      v.State,
-		"reason":     v.Reason,
-		"viewport":   v.Viewport,
-		"created_at": v.CreatedAt,
-		"page": map[string]any{
-			"target_id":  s.PageTarget(),
-			"session_id": s.PageSession(),
-		},
+	writeJSON(w, http.StatusAccepted, browser.CreateSessionResp{
+		SessionID:   s.ID,
+		Status:      s.State(), // 同步创建，直接是 running
+		PollAfterMS: 0,
 	})
 }
 
@@ -59,12 +57,22 @@ func (d Deps) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		notImplemented(w, "查询会话")
 		return
 	}
-	v, err := d.Sessions.View(id)
+	s, err := d.Sessions.Get(id)
 	if err != nil {
 		writeCodeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, v)
+
+	st := browser.SessionStatus{
+		SessionID: s.ID,
+		Status:    s.State(),
+		Viewport:  s.Viewport,
+		TimeoutAt: s.Created.Add(browser.SessionIdleTTL).UTC().Format(time.RFC3339),
+	}
+	if s.State() == browser.SessionRunning {
+		st.ReadyAt = s.Created.UTC().Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (d Deps) handleStopSession(w http.ResponseWriter, r *http.Request) {
@@ -81,9 +89,11 @@ func (d Deps) handleStopSession(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":    id,
-		"state": browser.SessionStopped,
+	writeJSON(w, http.StatusOK, browser.StopSessionResp{
+		SessionID:    id,
+		Status:       browser.SessionStopped,
+		ProfileSaved: false,
+		ClosedAt:     time.Now().UTC().Format(time.RFC3339),
 	})
 }
 func (d Deps) handleObserve(w http.ResponseWriter, r *http.Request) {

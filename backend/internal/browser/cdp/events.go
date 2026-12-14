@@ -13,11 +13,20 @@ func (c *Client) enqueue(f Frame) {
 	c.mu.Lock()
 	q, ok := c.queues[f.SessionID]
 	if !ok {
-		q := make(chan Frame, EventQueueSize)
+		q = make(chan Frame, EventQueueSize) // 注意是 =，不是 :=
 		c.queues[f.SessionID] = q
 		go c.sessionLoop(f.SessionID, q)
 	}
 	c.mu.Unlock()
+
+	// 先尝试正常入队
+	select {
+	case q <- f:
+		return
+	default:
+	}
+
+	// 只有队列满了才丢最旧、保最新
 	select {
 	case <-q:
 	default:

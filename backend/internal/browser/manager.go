@@ -10,11 +10,11 @@ import (
 type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
-
-	ttl     time.Duration
-	gcEvery time.Duration
-	stopGC  context.CancelFunc
-	gcDone  chan struct{}
+	closed   bool
+	ttl      time.Duration
+	gcEvery  time.Duration
+	stopGC   context.CancelFunc
+	gcDone   chan struct{}
 }
 
 func NewManager(ttl time.Duration) *Manager {
@@ -44,6 +44,8 @@ func (m *Manager) Close() {
 	}
 
 	m.mu.Lock()
+	m.mu.Lock()
+	m.closed = true // ← 新增
 	list := make([]*Session, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		list = append(list, s)
@@ -62,7 +64,13 @@ func (m *Manager) Create(ctx context.Context, opts SessionOptions) (*Session, er
 	if err != nil {
 		return nil, err
 	}
+
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		s.Stop("服务已关闭")
+		return nil, NewCodeError(ErrSessionNotReady, "服务正在关闭")
+	}
 	m.sessions[s.ID] = s
 	m.mu.Unlock()
 	return s, nil
