@@ -1,10 +1,13 @@
 package evaluation
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
+
+var ErrReplayNotFound = errors.New("replay unavailable")
 
 type Recording struct {
 	Ref       string
@@ -23,7 +26,7 @@ func LocateReplay(runID string, stepNo int, events []StepEvent, recordings map[s
 	}
 	recording, ok := recordings[runID]
 	if !ok || strings.TrimSpace(recording.Ref) == "" {
-		return ReplayPosition{}, fmt.Errorf("no recording reference for run %q", runID)
+		return ReplayPosition{}, fmt.Errorf("no recording reference for run %q: %w", runID, ErrReplayNotFound)
 	}
 	if recording.StartedAt.IsZero() {
 		return ReplayPosition{}, fmt.Errorf("missing recording start for run %q", runID)
@@ -44,5 +47,5 @@ func LocateReplay(runID string, stepNo int, events []StepEvent, recordings map[s
 			OffsetMS:     event.OccurredAt.Sub(recording.StartedAt).Milliseconds(),
 		}, nil
 	}
-	return ReplayPosition{}, fmt.Errorf("step %d not found in run %q", stepNo, runID)
+	return ReplayPosition{}, fmt.Errorf("step %d not found in run %q: %w", stepNo, runID, ErrReplayNotFound)
 }

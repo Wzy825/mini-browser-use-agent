@@ -19,11 +19,64 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 返回对象的 `status` 应为 `ok`，表示 HTTP 服务可以接收请求。用 Ctrl+C 停止服务。默认只监听本机；端口被占用时，可在启动窗口设置 `$env:HTTP_ADDR = '127.0.0.1:8081'` 后重新启动，并用新端口验证。
 
+## 运行详情查询接口
+
+默认启动时没有运行数据。要使用模拟记录，先停止原服务，在 `backend` 目录执行 `go run ./cmd/api -demo`。该模式只读，包含同一会话 `session_001` 的两次运行。文件和录像仅提供模拟元数据，没有下载或播放服务。当前仅供本地联调，尚未接入真实 Agent、持久化或用户鉴权。
+
+在另一个 PowerShell 窗口执行以下请求。将 `run_failed` 替换为 `run_ok` 可查看成功样例。
+
+```powershell
+$run = 'http://127.0.0.1:8080/api/runs/run_failed'
+Invoke-RestMethod "$run/timeline" | ConvertTo-Json -Depth 5
+Invoke-RestMethod "$run/artifacts" | ConvertTo-Json -Depth 5
+Invoke-RestMethod "$run/replay?step_no=2"
+Invoke-RestMethod "$run/evaluation"
+```
+
+四个接口使用 GET，路径前缀为 `/api/runs/{runId}`，按运行编号精确匹配。查询成功时返回 HTTP 200 和 JSON 对象，均包含 `run_id`。已知运行没有步骤或产物时，对应列表为 `[]`。
+
+| 路径后缀 | 返回内容 |
+| --- | --- |
+| `/timeline` | `steps` 按 `step_no` 升序。每步含 `run_id`、`session_id`、`step_no`、`occurred_at`（RFC 3339）、`action`、`change`、`status`。可选字段为 `element_id`、`target`、`observation` 和 `error`。错误包含 `code`、`message`、`retryable`。 |
+| `/artifacts` | `artifacts` 每项含 `artifact_id`、`run_id`、`session_id`、`kind`（`screenshot` 或 `download`）。已知来源时带 `step_no`。不返回本地文件路径。 |
+| `/replay?step_no=2` | 必须提供一个十进制步号，范围 1 至 2147483647。返回 `step_no`、录像引用 `recording_ref` 和相对录像开始的毫秒数 `offset_ms`，允许偏移为 0。 |
+| `/evaluation` | 返回执行状态 `status`、预期标题 `expected`、实际标题 `actual`、评测结论 `passed`。未通过时有 `reason`，能定位失败步骤时有 `failed_step`。执行成功但标题不符也会返回 `passed: false`。 |
+
+例如，`run_failed` 第 2 步点击超时，对应截图 `artifact_2` 和录像 `demo_failed.mp4` 的第 12250 毫秒。查询该运行的评测结果会得到 HTTP 200。
+
+```json
+{
+  "run_id": "run_failed",
+  "status": "failed",
+  "expected": "销售概览",
+  "actual": "",
+  "passed": false,
+  "failed_step": 2,
+  "reason": "ACTION_TIMEOUT 点击超时"
+}
+```
+
+`run_ok` 的第 2 步位于 `demo_ok.mp4` 的第 3000 毫秒，预期和实际标题均为「销售概览」，评测通过。
+
+查询错误返回 JSON，例如 `{"code":"RUN_NOT_FOUND","message":"运行不存在"}`。客户端按 `code` 区分错误。
+
+| HTTP 状态 | code | 含义 |
+| --- | --- | --- |
+| 400 | `INVALID_STEP_NO` | 步号缺失、重复或格式、范围不正确 |
+| 404 | `RUN_NOT_FOUND` | 未找到运行，优先于步号检查 |
+| 404 | `REPLAY_NOT_FOUND` | 运行存在，但找不到录像或指定步骤 |
+| 409 | `EVALUATION_UNAVAILABLE` | 当前状态或预期值尚不满足评测条件 |
+| 500 | `INVALID_REPLAY_DATA` | 录像或步骤时间缺失，或步骤早于录像开始 |
+| 500 | `ENCODING_FAILED` | 响应无法编码为 JSON |
+
+Go 路由同时支持 HEAD。对上述路径使用 POST 等不支持的方法时，路由器直接返回 HTTP 405 和纯文本。
+
 ## 读代码的顺序
 
 1. `cmd/api/main.go` 读取监听地址，组装并启动 HTTP 服务。
 2. `internal/server/router.go` 注册路由。收到 `GET /health` 时，处理函数写回 JSON。
-3. `internal/server/router_test.go` 使用同一个路由处理测试请求，无需先启动进程。
+3. `internal/server/runs.go` 处理四个查询，`internal/server/demo.go` 提供可选的模拟数据。
+4. `internal/server/router_test.go` 和 `internal/server/runs_test.go` 使用同一个路由处理测试请求，无需先启动进程。
 
 ## 队友怎样接入业务模块
 
