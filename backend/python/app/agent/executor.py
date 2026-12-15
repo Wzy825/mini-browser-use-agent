@@ -82,10 +82,14 @@ class Executor:
     async def execute(
         self,
         subgoal: SubGoal,
+        start_url: str
     ) -> ExecutionReport:
 
         prompt = f"""
             请执行以下子目标。
+
+            初始网页地址：
+            {start_url}
 
             SubGoal:
             {subgoal.model_dump_json(indent=2)}

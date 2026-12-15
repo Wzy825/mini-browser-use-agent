@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"time"
 
 	"minibrowser/backend/internal/runs"
 
@@ -21,13 +20,13 @@ func NewRouter(runHandler *runs.RunHandler) *gin.Engine {
 	router.POST("/runs", runHandler.CreateRun)
 	router.GET("/runs/:runId", runHandler.GetRun)
 
-	router.GET("/test-slow", func(c *gin.Context) {
-    time.Sleep(100 * time.Second)
+// 	router.GET("/test-slow", func(c *gin.Context) {
+//     time.Sleep(100 * time.Second)
 
-    c.JSON(http.StatusOK, gin.H{
-        "message": "request finished",
-    })
-})
+//     c.JSON(http.StatusOK, gin.H{
+//         "message": "request finished",
+//     })
+// })
 
 	return router
 }

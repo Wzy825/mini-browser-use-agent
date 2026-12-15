@@ -72,6 +72,25 @@ func createTable(ctx context.Context, db *sql.DB) error {
 			REFERENCES runs(run_id)
 			ON DELETE CASCADE
 	);
+
+	CREATE TABLE IF NOT EXISTS outbox (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		message_id TEXT NOT NULL UNIQUE,
+		run_id TEXT NOT NULL,
+		routing_key TEXT NOT NULL,
+		payload TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'pending',
+		attempts INTEGER NOT NULL DEFAULT 0,
+		last_error TEXT,
+		created_at TEXT NOT NULL,
+		published_at TEXT,
+		FOREIGN KEY(run_id)
+			REFERENCES runs(run_id)
+			ON DELETE CASCADE
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_outbox_status_created
+	ON outbox(status, created_at)
 	`
 
 	_, err := db.ExecContext(ctx, schema)

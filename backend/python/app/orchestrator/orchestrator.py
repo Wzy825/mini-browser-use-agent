@@ -37,11 +37,13 @@ class Orchestrator:
         self,
         run_id: str,
         goal: str,
+        start_url: str,
         max_rounds: int = 50,
     ):
         task_state = TaskState(
             run_id=run_id,
             goal=goal,
+            start_url=start_url,
         )
 
         await self._save_task_state(task_state)
@@ -321,7 +323,10 @@ class Orchestrator:
 
         await self._save_task_state(task_state)
 
-        return await self._executor.execute(subgoal)
+        return await self._executor.execute(
+            subgoal=subgoal,
+            start_url = task_state.start_url,
+        )
 
     async def _handle_execution_report(
         self,

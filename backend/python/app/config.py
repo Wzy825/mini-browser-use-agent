@@ -37,3 +37,6 @@ RABBITMQ_RESULT_QUEUE = "agent.result"
 
 RABBITMQ_EXECUTE_ROUTING_KEY = "agent.execute"
 RABBITMQ_RESULT_ROUTING_KEY = "agent.result"
+
+# RABBITMQ_STARTED_QUEUE = "agent.started"
+# RABBITMQ_STARTED_ROUTING_KEY = "agent.started"

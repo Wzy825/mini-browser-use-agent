@@ -1,7 +1,6 @@
-
-import asyncio
 import logging
 from datetime import datetime, timezone
+import uuid
 
 import aio_pika
 from aio_pika import DeliveryMode, ExchangeType, Message
@@ -36,7 +35,9 @@ class RabbitMQWorker:
         connection = await aio_pika.connect_robust(RABBITMQ_URL)
 
         async with connection:
-            channel = await connection.channel()
+            channel = await connection.channel(
+                publisher_confirms=True
+            )
 
             # 一次只处理一条消息
             await channel.set_qos(prefetch_count=1)
@@ -91,11 +92,52 @@ class RabbitMQWorker:
             request.run_id,
         )
 
-        # 2. 调用现有 Orchestrator
+        # 2. 构造 running 状态通知
+        running_response = AgentExecuteResult(
+            message_id=f"msg_{uuid.uuid4().hex}",
+            run_id=request.run_id,
+            status=ExecuteStatus.RUNNING,
+            result="",
+            error=None,
+            timestamp=datetime.now(timezone.utc),
+        )
+
+        # 3. 先发布 running 通知
+        try:
+            await exchange.publish(
+                Message(
+                    body=running_response.model_dump_json().encode("utf-8"),
+                    content_type="application/json",
+                    delivery_mode=DeliveryMode.PERSISTENT,
+                ),
+                routing_key=RABBITMQ_RESULT_ROUTING_KEY,
+                mandatory=True,
+            )
+
+            logger.info(
+                "Published running status: run_id=%s",
+                request.run_id,
+            )
+
+        except Exception:
+            logger.exception("Failed to publish running status")
+            await message.nack(requeue=True)
+            raise
+
+        # 4. running 发布成功后，ACK 原始请求
+        await message.ack()
+
+        logger.info(
+            "ACKed execution request: message_id=%s",
+            request.message_id,
+        )
+
+        # 5. 执行 Orchestrator
         try:
             output = await self._orchestrator.run(
                 run_id=request.run_id,
                 goal=request.goal,
+                start_url=request.start_url,
             )
 
             agent_status = output.get("status", "failed")
@@ -121,9 +163,7 @@ class RabbitMQWorker:
             error = None
 
             if status != ExecuteStatus.COMPLETED:
-                error = str(
-                    output.get("reason", agent_status)
-                )
+                error = str(output.get("reason", agent_status))
 
         except Exception as exc:
             logger.exception("Agent execution failed")
@@ -132,9 +172,9 @@ class RabbitMQWorker:
             result = ""
             error = str(exc)
 
-        # 3. 构造返回给 Go 的结果
+        # 6. 构造最终执行结果
         response = AgentExecuteResult(
-            message_id=request.message_id,
+            message_id=f"msg_{uuid.uuid4().hex}",
             run_id=request.run_id,
             status=status,
             result=result,
@@ -142,7 +182,7 @@ class RabbitMQWorker:
             timestamp=datetime.now(timezone.utc),
         )
 
-        # 4. 将执行结果发送回 RabbitMQ
+        # 7. 发布最终结果
         try:
             await exchange.publish(
                 Message(
@@ -154,17 +194,12 @@ class RabbitMQWorker:
                 mandatory=True,
             )
 
-            # 5. 结果发布成功后，确认原请求
-            await message.ack()
-
             logger.info(
-                "Published result and ACKed request: message_id=%s",
-                request.message_id,
+                "Published final result: run_id=%s, status=%s",
+                request.run_id,
+                status.value,
             )
 
         except Exception:
-            logger.exception("Failed to publish AgentExecuteResult")
-
-            # 结果没有成功发布，不确认原消息
-            await message.nack(requeue=True)
+            logger.exception("Failed to publish final AgentExecuteResult")
             raise

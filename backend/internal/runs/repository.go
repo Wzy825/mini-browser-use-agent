@@ -5,7 +5,11 @@ import (
 	"errors"
 )
 
-var ErrRunNotFound = errors.New("run not found")
+var ErrRunNotFound = errors.New("run没找到")
+
+var ErrExecutionResultConflict = errors.New(
+    "run有问题",
+)
 
 type RunRepository interface {
 	Create(ctx context.Context, run *Run) error
@@ -24,6 +28,19 @@ type RunRepository interface {
 
 	GetByID(ctx context.Context, runID string) (*Run, error)
 
+	UpdateExecutionResult(
+		ctx context.Context,
+		runID string,
+		status RunStatus,
+		result string,
+		executionError *string,
+	) error
+
+	CreateWithOutbox(
+		ctx context.Context,
+		run *Run,
+		message *OutboxMessage,
+	) error
 	//这里是后续如果我们需要持续往前端推送事件就重启
 	// AddStep(
 	// 	ctx context.Context,

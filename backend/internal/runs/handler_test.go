@@ -15,10 +15,12 @@ import (
 // FakeRunRepository 模拟数据库操作。
 type FakeRunRepository struct {
 	run       *Run
+	message   *OutboxMessage
 	createErr error
 	getErr    error
 }
 
+// Create 模拟创建 Run。
 func (r *FakeRunRepository) Create(
 	ctx context.Context,
 	run *Run,
@@ -31,14 +33,36 @@ func (r *FakeRunRepository) Create(
 	return nil
 }
 
+// CreateWithOutbox 模拟在同一事务中创建 Run 和 Outbox 消息。
+func (r *FakeRunRepository) CreateWithOutbox(
+	ctx context.Context,
+	run *Run,
+	message *OutboxMessage,
+) error {
+	if r.createErr != nil {
+		return r.createErr
+	}
+
+	r.run = run
+	r.message = message
+	return nil
+}
+
+// UpdateSession 模拟更新浏览器 Session。
 func (r *FakeRunRepository) UpdateSession(
 	ctx context.Context,
 	runID string,
 	session *Session,
 ) error {
+	if r.run == nil || r.run.RunID != runID {
+		return ErrRunNotFound
+	}
+
+	r.run.Session = session
 	return nil
 }
 
+// GetByID 模拟根据 RunID 查询 Run。
 func (r *FakeRunRepository) GetByID(
 	ctx context.Context,
 	runID string,
@@ -54,6 +78,7 @@ func (r *FakeRunRepository) GetByID(
 	return r.run, nil
 }
 
+// UpdateStatus 模拟更新 Run 状态。
 func (r *FakeRunRepository) UpdateStatus(
 	ctx context.Context,
 	runID string,
@@ -67,12 +92,38 @@ func (r *FakeRunRepository) UpdateStatus(
 	return nil
 }
 
+// UpdateExecutionResult 模拟保存 Agent 执行结果。
+func (r *FakeRunRepository) UpdateExecutionResult(
+	ctx context.Context,
+	runID string,
+	status RunStatus,
+	result string,
+	executionError *string,
+) error {
+	if r.run == nil || r.run.RunID != runID {
+		return ErrRunNotFound
+	}
+
+	r.run.Status = status
+	r.run.Result = result
+
+	if executionError != nil {
+		r.run.Error = &RunError{
+			Code:    string(status),
+			Message: *executionError,
+		}
+	} else {
+		r.run.Error = nil
+	}
+
+	return nil
+}
+
 // 创建测试用的 Gin Router。
 func setupTestRouter(repo *FakeRunRepository) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 
-	publisher := &FakeAgentPublisher{}
-	service := NewRunService(repo, publisher)
+	service := NewRunService(repo)
 	handler := NewRunHandler(service)
 
 	router := gin.New()
@@ -164,8 +215,23 @@ func TestRunHandler_CreateRun(t *testing.T) {
 					t.Fatal("expected run to be persisted")
 				}
 
+				if repo.message == nil {
+					t.Fatal("expected outbox message to be persisted")
+				}
+
 				if repo.run.Goal != "打开网页" {
 					t.Fatalf("unexpected goal: %s", repo.run.Goal)
+				}
+
+				if repo.message.RunID != repo.run.RunID {
+					t.Fatal("outbox RunID does not match Run")
+				}
+
+				if repo.message.Status != OutboxStatusPending {
+					t.Fatalf(
+						"expected outbox status pending, got %s",
+						repo.message.Status,
+					)
 				}
 			}
 		})

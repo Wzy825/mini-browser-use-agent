@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -8,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -53,8 +53,16 @@ func main() {
 	// 3. 创建 Repository
 	repo := runs.NewSQLiteRunRepository(db)
 
+	// 4. 创建 OutboxPublisher
+	outboxPublisher := runs.NewOutboxPublisher(
+		repo,
+		rabbitMQClient,
+		10,
+		time.Second,
+	)
+
 	// 4. 创建 Service，注入 RabbitMQ 发布器
-	runService := runs.NewRunService(repo, rabbitMQClient)
+	runService := runs.NewRunService(repo)
 
 	// 5. 创建 Handler
 	runHandler := runs.NewRunHandler(runService)
@@ -77,11 +85,27 @@ func main() {
 	)
 	defer stop()
 
+	var wg sync.WaitGroup
+
+	// 9. 启动 OutboxPublisher
+	outboxErr := make(chan error, 1)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		outboxErr <- outboxPublisher.Run(signalCtx)
+	}()
+
 	// 9. 启动 RabbitMQ 结果消费者
 	consumerErr := make(chan error, 1)
 
+	wg.Add(1)
 	go func() {
-		consumerErr <- rabbitMQClient.ConsumeResults(signalCtx)
+		defer wg.Done()
+		consumerErr <- rabbitMQClient.ConsumerResults(
+			signalCtx,
+			runService,
+		)
 	}()
 
 	// 10. 启动 HTTP Server
@@ -104,9 +128,16 @@ func main() {
 			log.Printf("RabbitMQ consumer error: %v", err)
 		}
 
+	case err := <-outboxErr:
+    if err != nil && !errors.Is(err, context.Canceled) {
+        log.Printf("Outbox publisher error: %v", err)
+    }
+
 	case <-signalCtx.Done():
 		log.Println("Received shutdown signal")
 	}
+
+	stop()
 
 	// 12. 优雅关闭 HTTP Server
 	shutdownCtx, cancel := context.WithTimeout(
@@ -124,6 +155,8 @@ func main() {
 	} else {
 		log.Println("HTTP server stopped gracefully")
 	}
+
+	wg.Wait()
 
 	log.Println("Go service stopped")
 }

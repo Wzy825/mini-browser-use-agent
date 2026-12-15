@@ -5,29 +5,9 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-
-	"minibrowser/backend/internal/agent"
 )
 
-// FakeAgentPublisher 模拟 RabbitMQ 消息发布。
-type FakeAgentPublisher struct {
-	requests []agent.AgentExecuteRequest
-	err      error
-}
-
-func (p *FakeAgentPublisher) PublishExecute(
-	ctx context.Context,
-	request agent.AgentExecuteRequest,
-) error {
-	if p.err != nil {
-		return p.err
-	}
-
-	p.requests = append(p.requests, request)
-	return nil
-}
-
-// 测试 RunService 能否正常创建 Run 并发布任务。
+// 测试 RunService 能否正常创建 Run 和 Outbox 消息。
 func TestRunService_CreateRun(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "agent.db")
 
@@ -38,8 +18,7 @@ func TestRunService_CreateRun(t *testing.T) {
 	defer db.Close()
 
 	repo := NewSQLiteRunRepository(db)
-	publisher := &FakeAgentPublisher{}
-	service := NewRunService(repo, publisher)
+	service := NewRunService(repo)
 	ctx := context.Background()
 
 	req := CreateRunRequest{
@@ -78,42 +57,60 @@ func TestRunService_CreateRun(t *testing.T) {
 		t.Fatalf("expected database status pending, got %s", got.Status)
 	}
 
-	// 验证任务是否成功发布。
-	if len(publisher.requests) != 1 {
+	// 验证 Outbox 消息是否成功写入。
+	messages, err := repo.GetPendingMessages(ctx, 10)
+	if err != nil {
+		t.Fatalf("GetPendingMessages() failed: %v", err)
+	}
+
+	if len(messages) != 1 {
 		t.Fatalf(
-			"expected 1 published request, got %d",
-			len(publisher.requests),
+			"expected 1 pending outbox message, got %d",
+			len(messages),
 		)
 	}
 
-	published := publisher.requests[0]
+	message := messages[0]
 
-	if published.MessageID == "" {
+	if message.MessageID == "" {
 		t.Fatal("expected MessageID to be non-empty")
 	}
 
-	if published.RunID != resp.RunID {
+	if message.RunID != resp.RunID {
 		t.Fatalf(
-			"expected published RunID %s, got %s",
+			"expected outbox RunID %s, got %s",
 			resp.RunID,
-			published.RunID,
+			message.RunID,
 		)
 	}
 
-	if published.Goal != req.Goal {
+	if message.RoutingKey != "agent.execute" {
 		t.Fatalf(
-			"expected published Goal %q, got %q",
-			req.Goal,
-			published.Goal,
+			"expected routing key agent.execute, got %s",
+			message.RoutingKey,
 		)
 	}
 
-	if published.Timestamp.IsZero() {
-		t.Fatal("expected published Timestamp to be non-zero")
+	if message.Status != OutboxStatusPending {
+		t.Fatalf(
+			"expected outbox status pending, got %s",
+			message.Status,
+		)
+	}
+
+	if message.Attempts != 0 {
+		t.Fatalf(
+			"expected attempts 0, got %d",
+			message.Attempts,
+		)
+	}
+
+	if message.CreatedAt.IsZero() {
+		t.Fatal("expected CreatedAt to be non-zero")
 	}
 }
 
-// 测试 Goal 为空时，不执行后续操作。
+// 测试 Goal 为空时，不创建 Run 和 Outbox 消息。
 func TestRunService_CreateRunInvalidGoal(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "agent.db")
 
@@ -124,8 +121,7 @@ func TestRunService_CreateRunInvalidGoal(t *testing.T) {
 	defer db.Close()
 
 	repo := NewSQLiteRunRepository(db)
-	publisher := &FakeAgentPublisher{}
-	service := NewRunService(repo, publisher)
+	service := NewRunService(repo)
 	ctx := context.Background()
 
 	req := CreateRunRequest{
@@ -142,13 +138,9 @@ func TestRunService_CreateRunInvalidGoal(t *testing.T) {
 	if resp != nil {
 		t.Fatal("expected nil response")
 	}
-
-	if len(publisher.requests) != 0 {
-		t.Fatal("expected no message to be published")
-	}
 }
 
-// 测试 StartURL 不合法时，不执行后续操作。
+// 测试 StartURL 不合法时，不创建 Run 和 Outbox 消息。
 func TestRunService_CreateRunInvalidURL(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "agent.db")
 
@@ -159,8 +151,7 @@ func TestRunService_CreateRunInvalidURL(t *testing.T) {
 	defer db.Close()
 
 	repo := NewSQLiteRunRepository(db)
-	publisher := &FakeAgentPublisher{}
-	service := NewRunService(repo, publisher)
+	service := NewRunService(repo)
 	ctx := context.Background()
 
 	req := CreateRunRequest{
@@ -177,14 +168,10 @@ func TestRunService_CreateRunInvalidURL(t *testing.T) {
 	if resp != nil {
 		t.Fatal("expected nil response")
 	}
-
-	if len(publisher.requests) != 0 {
-		t.Fatal("expected no message to be published")
-	}
 }
 
-// 测试 RabbitMQ 发布失败时，Service 返回错误。
-func TestRunService_CreateRunPublishFailed(t *testing.T) {
+// 测试数据库创建失败时，Service 返回错误。
+func TestRunService_CreateRunDatabaseFailed(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "agent.db")
 
 	db, err := OpenSQLite(dbPath)
@@ -195,11 +182,12 @@ func TestRunService_CreateRunPublishFailed(t *testing.T) {
 
 	repo := NewSQLiteRunRepository(db)
 
-	publisher := &FakeAgentPublisher{
-		err: errors.New("rabbitmq publish failed"),
+	// 关闭数据库，模拟数据库操作失败。
+	if err := db.Close(); err != nil {
+		t.Fatalf("db.Close() failed: %v", err)
 	}
 
-	service := NewRunService(repo, publisher)
+	service := NewRunService(repo)
 	ctx := context.Background()
 
 	req := CreateRunRequest{
@@ -210,7 +198,7 @@ func TestRunService_CreateRunPublishFailed(t *testing.T) {
 	resp, err := service.CreateRun(ctx, req)
 
 	if err == nil {
-		t.Fatal("expected publish error")
+		t.Fatal("expected database error")
 	}
 
 	if resp != nil {

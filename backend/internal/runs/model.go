@@ -10,6 +10,7 @@ const (
 	RunStatusPaused    RunStatus = "paused"
 	RunStatusSucceeded RunStatus = "succeeded"
 	RunStatusFailed    RunStatus = "failed"
+	RunStatusBlocked   RunStatus = "blocked"
 )
 
 type Run struct {
