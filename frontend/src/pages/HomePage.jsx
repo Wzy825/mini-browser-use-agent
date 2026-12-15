@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Plus } from 'lucide-react'
 import { cases } from '../mocks/cases'
-import { listRuns } from '../mocks/runs'
+import { listRuns } from '../services/runs'
 import CasePreview from '../components/CasePreview'
 import './HomePage.css'
 

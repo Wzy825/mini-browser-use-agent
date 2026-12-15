@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { cases } from '../mocks/cases'
-import { createRun, listRuns } from '../mocks/runs'
+import { createRun, listRuns } from '../services/runs'
 import './CreateRunPage.css'
 
 const statusLabels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' }

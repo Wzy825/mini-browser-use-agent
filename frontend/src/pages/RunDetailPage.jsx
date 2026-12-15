@@ -3,7 +3,7 @@ import BrowserPreview from '../components/BrowserPreview'
 import {Link, useParams} from 'react-router-dom'
 import './RunDetailPage.css'
 //当前查询的时浏览器本地保存的mock任务
-import { getRun } from '../mocks/runs'
+import { getRun } from '../services/runs'
 
 export default function RunDetailPage() {
 
