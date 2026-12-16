@@ -201,7 +201,7 @@ func (r *RabbitMQClient) ConsumerResults(
 					err,
 				)
 
-				if nackErr := delivery.Nack(false, false); nackErr != nil {
+				if nackErr := delivery.Nack(false, true); nackErr != nil {
 					log.Printf("Nack failed: %v", nackErr)
 				}
 

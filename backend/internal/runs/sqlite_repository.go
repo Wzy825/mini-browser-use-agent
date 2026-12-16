@@ -7,11 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 type SQLiteRunRepository struct {
 	db *sql.DB
 }
+
+const (
+	sqliteCodeBusy   = 5
+	sqliteCodeLocked = 6
+)
 
 func NewSQLiteRunRepository(db *sql.DB) *SQLiteRunRepository {
 	return &SQLiteRunRepository{
@@ -141,8 +148,6 @@ func (r *SQLiteRunRepository) CreateWithOutbox(
 
 	return nil
 }
-
-
 
 func (r *SQLiteRunRepository) GetByID(
 	ctx context.Context,
@@ -338,16 +343,16 @@ func (r *SQLiteRunRepository) UpdateSession(
 }
 
 func (r *SQLiteRunRepository) UpdateStatus(
-    ctx context.Context,
-    runID string,
-    status RunStatus,
+	ctx context.Context,
+	runID string,
+	status RunStatus,
 ) error {
 
 	if status != RunStatusRunning {
 		return fmt.Errorf("invalid target status: %s", status)
 	}
-    // 1. 原子更新：只有 pending 状态才能领取为 running
-    const query = `
+	// 1. 原子更新：只有 pending 状态才能领取为 running
+	const query = `
         UPDATE runs
         SET
             status = ?,
@@ -356,52 +361,52 @@ func (r *SQLiteRunRepository) UpdateStatus(
         AND status = ?
     `
 
-    result, err := r.db.ExecContext(
-        ctx,
-        query,
-        status,
-        time.Now().UTC().Format(time.RFC3339Nano),
-        runID,
-        RunStatusPending,
-    )
-    if err != nil {
-        return fmt.Errorf("update run status: %w", err)
-    }
+	result, err := r.db.ExecContext(
+		ctx,
+		query,
+		status,
+		time.Now().UTC().Format(time.RFC3339Nano),
+		runID,
+		RunStatusPending,
+	)
+	if err != nil {
+		return fmt.Errorf("update run status: %w", err)
+	}
 
-    rowsAffected, err := result.RowsAffected()
-    if err != nil {
-        return fmt.Errorf("get affected rows: %w", err)
-    }
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("get affected rows: %w", err)
+	}
 
-    // 2. 更新成功，直接返回
-    if rowsAffected > 0 {
-        return nil
-    }
+	// 2. 更新成功，直接返回
+	if rowsAffected > 0 {
+		return nil
+	}
 
-    // 3. 更新失败，查询当前状态
-    var currentStatus RunStatus
+	// 3. 更新失败，查询当前状态
+	var currentStatus RunStatus
 
-    err = r.db.QueryRowContext(
-        ctx,
-        `SELECT status FROM runs WHERE run_id = ?`,
-        runID,
-    ).Scan(&currentStatus)
+	err = r.db.QueryRowContext(
+		ctx,
+		`SELECT status FROM runs WHERE run_id = ?`,
+		runID,
+	).Scan(&currentStatus)
 
-    if errors.Is(err, sql.ErrNoRows) {
-        return ErrRunNotFound
-    }
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrRunNotFound
+	}
 
-    if err != nil {
-        return fmt.Errorf("query current run status: %w", err)
-    }
+	if err != nil {
+		return fmt.Errorf("query current run status: %w", err)
+	}
 
-    // 4. 已经是 running，视为重复通知，幂等成功
-    if currentStatus == RunStatusRunning {
-        return nil
-    }
+	// 4. 已经是 running，视为重复通知，幂等成功
+	if currentStatus == RunStatusRunning {
+		return nil
+	}
 
-    // 5. 其他状态不允许再次领取
-    return ErrExecutionResultConflict
+	// 5. 其他状态不允许再次领取
+	return ErrExecutionResultConflict
 }
 
 func (r *SQLiteRunRepository) UpdateExecutionResult(
@@ -477,10 +482,40 @@ func (r *SQLiteRunRepository) UpdateExecutionResult(
 	}
 
 	if rowsAffected == 0 {
-		return fmt.Errorf(
-			"run %s not found or not in running status",
+		var currentStatus RunStatus
+		var currentResult sql.NullString
+		var currentError sql.NullString
+
+		err := r.db.QueryRowContext(
+			ctx,
+			`SELECT status, result, error FROM runs WHERE run_id = ?`,
 			runID,
+		).Scan(
+			&currentStatus,
+			&currentResult,
+			&currentError,
 		)
+
+		// Run 不存在
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrRunNotFound
+		}
+
+		// 查询数据库失败
+		if err != nil {
+			return fmt.Errorf("query current run result: %w", err)
+		}
+
+		// 已经保存了完全相同的终态结果，视为幂等成功
+		if currentStatus == status &&
+			currentResult.Valid &&
+			currentResult.String == string(resultJSON) &&
+			nullableStringEqual(currentError, errorJSON) {
+			return nil
+		}
+
+		// 状态或结果不一致
+		return ErrExecutionResultConflict
 	}
 
 	return nil
@@ -525,66 +560,66 @@ func (r *SQLiteRunRepository) GetPendingMessages(
 	messages := make([]OutboxMessage, 0)
 
 	for rows.Next() {
-        var message OutboxMessage
-        var lastError sql.NullString
-        var createdAt string
-        var publishedAt sql.NullString
+		var message OutboxMessage
+		var lastError sql.NullString
+		var createdAt string
+		var publishedAt sql.NullString
 
-        err := rows.Scan(
-            &message.MessageID,
-            &message.RunID,
-            &message.RoutingKey,
-            &message.Payload,
-            &message.Status,
-            &message.Attempts,
-            &lastError,
-            &createdAt,
-            &publishedAt,
-        )
-        if err != nil {
-            return nil, fmt.Errorf("scan outbox message: %w", err)
-        }
+		err := rows.Scan(
+			&message.MessageID,
+			&message.RunID,
+			&message.RoutingKey,
+			&message.Payload,
+			&message.Status,
+			&message.Attempts,
+			&lastError,
+			&createdAt,
+			&publishedAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan outbox message: %w", err)
+		}
 
-        if lastError.Valid {
-            message.LastError = &lastError.String
-        }
+		if lastError.Valid {
+			message.LastError = &lastError.String
+		}
 
-        message.CreatedAt, err = time.Parse(
-            time.RFC3339Nano,
-            createdAt,
-        )
-        if err != nil {
-            return nil, fmt.Errorf("parse outbox created_at: %w", err)
-        }
+		message.CreatedAt, err = time.Parse(
+			time.RFC3339Nano,
+			createdAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("parse outbox created_at: %w", err)
+		}
 
-        if publishedAt.Valid {
-            parsedTime, err := time.Parse(
-                time.RFC3339Nano,
-                publishedAt.String,
-            )
-            if err != nil {
-                return nil, fmt.Errorf("parse outbox published_at: %w", err)
-            }
+		if publishedAt.Valid {
+			parsedTime, err := time.Parse(
+				time.RFC3339Nano,
+				publishedAt.String,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("parse outbox published_at: %w", err)
+			}
 
-            message.PublishedAt = &parsedTime
-        }
+			message.PublishedAt = &parsedTime
+		}
 
-        messages = append(messages, message)
-    }
+		messages = append(messages, message)
+	}
 
-    if err := rows.Err(); err != nil {
-        return nil, fmt.Errorf("iterate outbox messages: %w", err)
-    }
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate outbox messages: %w", err)
+	}
 
 	return messages, nil
 }
 
 func (r *SQLiteRunRepository) MarkPublished(
-    ctx context.Context,
-    messageID string,
+	ctx context.Context,
+	messageID string,
 ) error {
 
-    const query = `
+	const query = `
         UPDATE outbox
         SET
             status = ?,
@@ -593,44 +628,44 @@ func (r *SQLiteRunRepository) MarkPublished(
         AND status = ?
     `
 
-    result, err := r.db.ExecContext(
-        ctx,
-        query,
-        OutboxStatusPublished,
-        time.Now().UTC().Format(time.RFC3339Nano),
-        messageID,
-        OutboxStatusPending,
-    )
-    if err != nil {
-        return fmt.Errorf("mark outbox message published: %w", err)
-    }
+	result, err := r.db.ExecContext(
+		ctx,
+		query,
+		OutboxStatusPublished,
+		time.Now().UTC().Format(time.RFC3339Nano),
+		messageID,
+		OutboxStatusPending,
+	)
+	if err != nil {
+		return fmt.Errorf("mark outbox message published: %w", err)
+	}
 
-    rowsAffected, err := result.RowsAffected()
-    if err != nil {
-        return fmt.Errorf("get affected rows: %w", err)
-    }
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("get affected rows: %w", err)
+	}
 
-    if rowsAffected == 0 {
-        return fmt.Errorf(
-            "outbox message %s not found or not pending",
-            messageID,
-        )
-    }
+	if rowsAffected == 0 {
+		return fmt.Errorf(
+			"outbox message %s not found or not pending",
+			messageID,
+		)
+	}
 
-    return nil
+	return nil
 }
 
 func (r *SQLiteRunRepository) RecordPublishFailure(
-    ctx context.Context,
-    messageID string,
-    publishErr error,
+	ctx context.Context,
+	messageID string,
+	publishErr error,
 ) error {
 
-    if publishErr == nil {
-        return fmt.Errorf("publish error cannot be nil")
-    }
+	if publishErr == nil {
+		return fmt.Errorf("publish error cannot be nil")
+	}
 
-    const query = `
+	const query = `
         UPDATE outbox
         SET
             attempts = attempts + 1,
@@ -639,30 +674,30 @@ func (r *SQLiteRunRepository) RecordPublishFailure(
         AND status = ?
     `
 
-    result, err := r.db.ExecContext(
-        ctx,
-        query,
-        publishErr.Error(),
-        messageID,
-        OutboxStatusPending,
-    )
-    if err != nil {
-        return fmt.Errorf("record outbox publish failure: %w", err)
-    }
+	result, err := r.db.ExecContext(
+		ctx,
+		query,
+		publishErr.Error(),
+		messageID,
+		OutboxStatusPending,
+	)
+	if err != nil {
+		return fmt.Errorf("record outbox publish failure: %w", err)
+	}
 
-    rowsAffected, err := result.RowsAffected()
-    if err != nil {
-        return fmt.Errorf("get affected rows: %w", err)
-    }
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("get affected rows: %w", err)
+	}
 
-    if rowsAffected == 0 {
-        return fmt.Errorf(
-            "outbox message %s not found or not pending",
-            messageID,
-        )
-    }
+	if rowsAffected == 0 {
+		return fmt.Errorf(
+			"outbox message %s not found or not pending",
+			messageID,
+		)
+	}
 
-    return nil
+	return nil
 }
 
 func isTerminalStatus(status RunStatus) bool {
@@ -690,4 +725,16 @@ func nullableStringEqual(
 	}
 
 	return current.Valid && current.String == expectedString
+}
+
+func isSQLiteTemporaryError(err error) bool {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+
+	// SQLite 扩展错误码的低 8 位是主错误码。
+	code := sqliteErr.Code() & 0xff
+
+	return code == sqliteCodeBusy || code == sqliteCodeLocked
 }

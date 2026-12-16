@@ -124,14 +124,6 @@ class RabbitMQWorker:
             await message.nack(requeue=True)
             raise
 
-        # 4. running 发布成功后，ACK 原始请求
-        await message.ack()
-
-        logger.info(
-            "ACKed execution request: message_id=%s",
-            request.message_id,
-        )
-
         # 5. 执行 Orchestrator
         try:
             output = await self._orchestrator.run(
@@ -202,4 +194,16 @@ class RabbitMQWorker:
 
         except Exception:
             logger.exception("Failed to publish final AgentExecuteResult")
+
+            # 终态结果没有成功发布，原始任务不能 ACK
+            await message.nack(requeue=True)
             raise
+
+        # 8. 终态结果发布成功后，ACK 原始请求
+        await message.ack()
+
+        logger.info(
+            "ACKed execution request: message_id=%s, run_id=%s",
+            request.message_id,
+            request.run_id,
+        )

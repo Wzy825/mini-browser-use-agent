@@ -560,3 +560,149 @@ func TestSQLiteRunRepository_UpdateStatus(t *testing.T) {
 		)
 	}
 }
+
+
+func TestSQLiteRunRepository_UpdateExecutionResult(t *testing.T) {
+	// 每个子测试使用独立数据库
+	newRepo := func(t *testing.T, createRun bool) *SQLiteRunRepository {
+		t.Helper()
+
+		dbPath := filepath.Join(t.TempDir(), "agent.db")
+
+		db, err := OpenSQLite(dbPath)
+		if err != nil {
+			t.Fatalf("OpenSQLite() failed: %v", err)
+		}
+
+		t.Cleanup(func() {
+			db.Close()
+		})
+
+		repo := NewSQLiteRunRepository(db)
+
+		if createRun {
+			run := &Run{
+				RunID:     "run_001",
+				Goal:      "读取网页标题",
+				StartURL:  "https://example.com",
+				Status:    RunStatusRunning,
+				CreatedAt: time.Now().UTC(),
+			}
+
+			if err := repo.Create(context.Background(), run); err != nil {
+				t.Fatalf("Create() failed: %v", err)
+			}
+		}
+
+		return repo
+	}
+
+	ctx := context.Background()
+
+	// 场景 1：正常写入终态结果
+	t.Run("UpdateRunningRun", func(t *testing.T) {
+		repo := newRepo(t, true)
+
+		result := `{"title":"测试网页"}`
+
+		err := repo.UpdateExecutionResult(
+			ctx,
+			"run_001",
+			RunStatusSucceeded,
+			result,
+			nil,
+		)
+
+		if err != nil {
+			t.Fatalf("UpdateExecutionResult() failed: %v", err)
+		}
+
+		got, err := repo.GetByID(ctx, "run_001")
+		if err != nil {
+			t.Fatalf("GetByID() failed: %v", err)
+		}
+
+		if got.Status != RunStatusSucceeded {
+			t.Errorf("Status: want %s, got %s",
+				RunStatusSucceeded, got.Status)
+		}
+	})
+
+	// 场景 2：重复写入相同终态结果，应该幂等成功
+	t.Run("DuplicateSameResult", func(t *testing.T) {
+		repo := newRepo(t, true)
+
+		result := `{"title":"测试网页"}`
+
+		// 第一次写入
+		err := repo.UpdateExecutionResult(
+			ctx,
+			"run_001",
+			RunStatusSucceeded,
+			result,
+			nil,
+		)
+		if err != nil {
+			t.Fatalf("first UpdateExecutionResult() failed: %v", err)
+		}
+
+		// 第二次写入相同结果
+		err = repo.UpdateExecutionResult(
+			ctx,
+			"run_001",
+			RunStatusSucceeded,
+			result,
+			nil,
+		)
+
+		if err != nil {
+			t.Fatalf("duplicate result should be idempotent, got: %v", err)
+		}
+	})
+
+	// 场景 3：重复写入不同结果，应该返回冲突
+	t.Run("DuplicateDifferentResult", func(t *testing.T) {
+		repo := newRepo(t, true)
+
+		err := repo.UpdateExecutionResult(
+			ctx,
+			"run_001",
+			RunStatusSucceeded,
+			`{"title":"第一次结果"}`,
+			nil,
+		)
+		if err != nil {
+			t.Fatalf("first UpdateExecutionResult() failed: %v", err)
+		}
+
+		err = repo.UpdateExecutionResult(
+			ctx,
+			"run_001",
+			RunStatusSucceeded,
+			`{"title":"第二次结果"}`,
+			nil,
+		)
+
+		if !errors.Is(err, ErrExecutionResultConflict) {
+			t.Fatalf("expected ErrExecutionResultConflict, got: %v", err)
+		}
+	})
+
+	// 场景 4：Run 不存在，应该返回 ErrRunNotFound
+	t.Run("RunNotFound", func(t *testing.T) {
+		repo := newRepo(t, false)
+
+		err := repo.UpdateExecutionResult(
+			ctx,
+			"run_not_exist",
+			RunStatusSucceeded,
+			`{"title":"测试网页"}`,
+			nil,
+		)
+
+		if !errors.Is(err, ErrRunNotFound) {
+			t.Fatalf("expected ErrRunNotFound, got: %v", err)
+		}
+	})
+}
+
