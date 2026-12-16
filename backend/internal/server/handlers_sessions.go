@@ -7,6 +7,8 @@ import (
 
 	// ← 新增
 	"minibrowser/backend/internal/browser"
+
+	"github.com/gorilla/websocket"
 )
 
 func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +68,7 @@ func (d Deps) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if s.State() == browser.SessionRunning {
 		st.ReadyAt = s.Created.UTC().Format(time.RFC3339)
 	}
+	st.PreviewURL = "ws://" + r.Host + "/api/v1/sessions/" + id + "/live"
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -162,4 +165,66 @@ func (d Deps) handleAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+var liveUpgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool { return true }, // MVP：联调放开
+}
+
+func (d Deps) handleLive(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	if d.Sessions == nil {
+		notImplemented(w, "实时预览")
+		return
+	}
+	s, err := d.Sessions.Get(id)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+
+	conn, err := liveUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	frames := s.SubscribeLive()
+	defer s.UnsubscribeLive(frames)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	tk := time.NewTicker(500 * time.Millisecond)
+	defer tk.Stop()
+
+	for {
+		select {
+		case <-done:
+			return
+		case data := <-frames:
+			if err := conn.WriteJSON(map[string]any{
+				"type": "frame", "data": data, "w": 1440, "h": 900,
+				"ts": time.Now().UnixMilli(),
+			}); err != nil {
+				return
+			}
+		case <-tk.C:
+			if s.State() != browser.SessionRunning {
+				_ = conn.WriteJSON(map[string]any{"type": "closed", "state": s.State()})
+				return
+			}
+		}
+	}
 }

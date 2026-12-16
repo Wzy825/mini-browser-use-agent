@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -35,6 +36,8 @@ type Session struct {
 	stopOnce sync.Once
 	obsMu    sync.Mutex
 	elemByID map[string]int
+	liveMu   sync.Mutex               // ← 新增
+	liveSubs map[chan string]struct{} // ← 新增
 }
 
 type SessionOptions struct {
@@ -118,6 +121,33 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	// 实时画面：Page 域要先 enable；收到帧就 ack 并广播
+	_ = c.Call(startCtx, pageSID, "Page.enable", nil, nil)
+	c.On("Page.screencastFrame", func(sid string, params json.RawMessage) {
+		if sid != pageSID {
+			return
+		}
+		var f struct {
+			Data      string `json:"data"`
+			SessionID int    `json:"sessionId"` // 帧序号，不是 CDP 会话号
+		}
+		if json.Unmarshal(params, &f) != nil {
+			return
+		}
+		// 必须 ack，否则只推第一帧
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = c.Call(ctx, pageSID, "Page.screencastFrameAck",
+				map[string]any{"sessionId": f.SessionID}, nil)
+		}()
+		s.broadcastFrame(f.Data)
+	})
+	_ = c.Call(startCtx, pageSID, "Page.startScreencast", map[string]any{
+		"format": "jpeg", "quality": 60,
+		"maxWidth": 1440, "maxHeight": 900,
+		"everyNthFrame": 1,
+	}, nil)
 	s.mu.Lock()
 	s.state = SessionRunning
 	s.lastTouch = time.Now()

@@ -64,6 +64,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 
 	r.POST("/api/v1/sessions/:id/observe", d.adapt(d.handleObserve))
 	r.POST("/api/v1/sessions/:id/act", d.adapt(d.handleAct))
+	r.GET("/api/v1/sessions/:id/live", d.adapt(d.handleLive)) // ← 新增
 	// 框架级兜底：404/405 也返回统一 JSON，别让前端拿到 "404 page not found" 纯文本。
 	// 这两个码是框架级的，不进浏览器业务码表（不参与 Retryable/KnownCode）。
 	r.NoRoute(func(c *gin.Context) {
