@@ -1,0 +1,502 @@
+/* 任务列表与创建面板布局 */
+.tasks-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: calc(100svh - 64px);
+}
+
+.tasks-page--with-panel {
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 448px);
+}
+
+.task-list-section {
+  min-width: 0;
+  padding: 32px 28px;
+}
+
+.page-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 26px;
+}
+
+.page-heading .muted {
+  margin-top: 6px;
+}
+
+.heading-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 任务状态筛选 */
+.task-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.task-filters button
+{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  background: #fffdfa;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: #71665b;
+  font-size: 12px;
+}
+
+.task-filters .filter-active {
+  background: #fff2e8;
+  color: var(--accent);
+  border-color: #e6a77f;
+}
+
+/* 圆点大小固定，颜色随任务状态变化 */
+.status-dot
+{
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background-color: var(--status-color);
+}
+
+/* 表格和筛选栏共用圆点颜色，标签文字用深色保证可读性 */
+.task-table .status-badge::before
+{
+  background-color: var(--status-color, currentColor);
+}
+
+.status-dot--pending,
+.task-table .status-badge--pending
+{
+  --status-color: #3b82f6;
+}
+
+.task-table .status-badge--pending
+{
+  color: #245bb0;
+  background-color: #eaf2ff;
+}
+
+.status-dot--running,
+.task-table .status-badge--running
+{
+  --status-color: #368516;
+}
+
+.task-table .status-badge--running
+{
+  color: #306d15;
+  background-color: #eaf6e3;
+}
+
+.status-dot--paused,
+.task-table .status-badge--paused
+{
+  --status-color: #e79000;
+}
+
+.task-table .status-badge--paused
+{
+  color: #945600;
+  background-color: #fff0d7;
+}
+
+.status-dot--succeeded,
+.task-table .status-badge--succeeded
+{
+  --status-color: #808080;
+}
+
+.task-table .status-badge--succeeded
+{
+  color: #595959;
+  background-color: #efefef;
+}
+
+.status-dot--failed,
+.task-table .status-badge--failed
+{
+  --status-color: #dc3827;
+}
+
+.task-table .status-badge--failed
+{
+  color: #b33024;
+  background-color: #fbe7e3;
+}
+
+/* 表格在空间不足时允许横向滚动 */
+.task-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fffdfa;
+}
+
+.task-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.task-table th {
+  text-align: left;
+  color: #6b5e51;
+  background: #f1ede7;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.task-table th,
+.task-table td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.task-table td:first-child {
+  min-width: 150px;
+  max-width: 300px;
+  overflow-wrap: anywhere;
+}
+
+.task-table strong {
+  display: block;
+  font-weight: 600;
+}
+
+.task-table small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+.table-link {
+  display: inline-block;
+  border: 1px solid #d9bfa9;
+  padding: 2px 12px;
+  border-radius: 5px;
+  white-space: nowrap;
+  color: #75573d;
+}
+
+.task-empty {
+  padding: 80px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.task-empty h2 {
+  font-size: 16px;
+  margin-bottom: 8px;
+  color: #54493e;
+}
+
+.task-list-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 16px;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/*分页操作区*/
+.pagination {
+  display: flex;
+  align-items: center;
+  gap:6px;
+}
+/*分页按钮*/
+.pagination button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  
+  width: 30px;
+  height: 30px;
+  padding: 0;
+
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.pagination button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+/*当前选中的页码*/
+.pagination .page-active {
+  background:var(--accent);
+  border-color:var(--accent);
+  color: #fff;
+}
+
+/* 右侧创建面板与表单 */
+.create-panel
+{
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 28px 24px;
+  border-left: 1px solid var(--border);
+  background: #fffdfa;
+}
+
+.panel-heading
+{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-heading h2
+{
+  font-size: 22px;
+}
+
+.close-button
+{
+  display: grid;
+  font-size: 24px;
+  line-height: 1;
+  border: 0;
+  padding: 4px 8px;
+  background: transparent;
+  color: #84776a;
+  border-radius: 4px;
+}
+
+.create-form
+{
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 540px;
+}
+
+.form-field
+{
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  gap: 8px;
+}
+
+.form-field label
+{
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.form-field label span
+{
+  color: #cf331c;
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea
+{
+  width: 100%;
+  border: 1px solid #dcd3c8;
+  border-radius: 9px;
+  background: #fefdfb;
+  padding: 9px 12px;
+  color: #302b27;
+}
+
+/* 底部留出计数区域，长文本不会盖住字数。 */
+.goal-input, .task-select
+{
+  position: relative;
+}
+
+.goal-input textarea
+{
+  display: block;
+  height: 138px;
+  resize: none;
+  padding-bottom: 32px;
+}
+
+.goal-input span
+{
+  position: absolute;
+  bottom: 1px;
+  left: 1px;
+  right: 12px;
+  padding: 4px 0 7px;
+  text-align: right;
+  color: var(--muted);
+  background: #fefdfb;
+  border-radius: 0 0 0 9px;
+  pointer-events: none;
+  font-size: 12px;
+}
+
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+  color: #a0968a;
+}
+
+.task-select select
+{
+  appearance: none;
+  padding-inline: 42px 34px;
+  cursor: pointer;
+  height: 42px;
+}
+
+.task-select svg
+{
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.task-select svg:first-child
+{
+  left: 14px;
+}
+
+.task-select svg:last-child
+{
+  right: 12px;
+}
+
+/* 整行可点击，原生复选框保留键盘操作。 */
+.task-switch
+{
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding: 18px 0;
+  cursor: pointer;
+}
+
+.task-switch svg
+{
+  align-self: start;
+  margin-top: 2px;
+}
+
+.task-switch small
+{
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.task-switch input
+{
+  appearance: none;
+  width: 44px;
+  height: 24px;
+  padding: 3px;
+  margin: 0;
+  border-radius: 20px;
+  background: #a39b94;
+  cursor: pointer;
+}
+
+.task-switch input::before
+{
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: white;
+  border-radius: 50%;
+}
+
+.task-switch input:checked
+{
+  background: #dc641e;
+}
+
+.task-switch input:checked::before
+{
+  transform: translateX(20px);
+}
+
+/* 提交按钮放在表单底部 */
+.form-submit {
+  margin-top: auto;
+  display: grid;
+  gap: 12px;
+}
+
+.form-submit button
+{
+  min-height: 52px;
+  font-size: 17px;
+  border-radius: 9px;
+  width: 100%;
+}
+
+/* 中等屏幕缩小侧栏宽度 */
+@media (max-width: 1100px) {
+
+  .tasks-page--with-panel {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+
+  .task-list-section {
+    padding: 24px 18px;
+  }
+
+  .page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+}
+
+/* 窄屏时创建面板移到列表下方 */
+@media (max-width: 900px) {
+
+  .tasks-page--with-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 右侧创建面板与表单 */
+  .create-panel {
+    grid-row: 1;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .create-form {
+    min-height: auto;
+  }
+
+  .task-empty {
+    padding: 32px 20px;
+  }
+
+}

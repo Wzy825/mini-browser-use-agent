@@ -100,6 +100,9 @@ var allErrorCodes = []string{
 	ErrTimeout, ErrNavigationFailed,
 	ErrNavDNS, ErrNavTLS, ErrNavTimeout, ErrNavWAF, ErrNavLoginRequired,
 	ErrSessionNotFound, ErrSessionNotReady, ErrCDPDisconnected, ErrBackpressure,
+	ErrTabNotFound, ErrTabClosed, ErrTabLimitExceeded,
+	ErrProfileNotFound, ErrProfileInUse, ErrProfileAmbiguous, ErrProfileNameInvalid,
+	ErrRecordingUnavailable,
 }
 var retryable = map[string]bool{
 	ErrStaleElement:     true,
@@ -120,6 +123,15 @@ var retryable = map[string]bool{
 	ErrSessionNotReady: true,
 	ErrCDPDisconnected: true,
 	ErrBackpressure:    true,
+
+	ErrTabNotFound:          true,  // 重读 tabs 后重试
+	ErrTabClosed:            false, // 关了就是关了
+	ErrTabLimitExceeded:     false, // 要先关一个
+	ErrProfileNotFound:      false,
+	ErrProfileInUse:         true,  // 等会话结束再试
+	ErrProfileAmbiguous:     false, // 必须人工传 id
+	ErrProfileNameInvalid:   false,
+	ErrRecordingUnavailable: false,
 }
 var MissingCodeHook = func(code string) {
 	log.Printf("ERROR: error code %q missing from retryable table", code)

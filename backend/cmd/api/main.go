@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"minibrowser/backend/internal/agent"
+	"minibrowser/backend/internal/browser"
 	"minibrowser/backend/internal/runs"
 	"minibrowser/backend/internal/server"
 )
@@ -61,23 +62,13 @@ func main() {
 		time.Second,
 	)
 
-	// 4. 创建 Service，注入 RabbitMQ 发布器
+	// 5. 创建 Run Service
 	runService := runs.NewRunService(repo)
 
-	// 5. 创建 Handler
+	// 6. 创建 Run Handler
 	runHandler := runs.NewRunHandler(runService)
 
-	// 6. 创建 Router
-	router := server.NewRouter(runHandler)
-
-	// 7. 创建 HTTP Server
-	api := &http.Server{
-		Addr:              addr,
-		Handler:           router,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	// 8. 创建进程信号上下文
+	// 7. 创建进程信号上下文
 	signalCtx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
@@ -85,9 +76,26 @@ func main() {
 	)
 	defer stop()
 
+	// 8. 初始化 Browser Session Manager
+	mgr := browser.NewManager(browser.SessionIdleTTL)
+	mgr.Start(signalCtx)
+
+	// 9. 创建 Router，同时注入 Browser 和 Agent 依赖
+	router := server.NewRouter(server.Deps{
+		Sessions: mgr,
+		Runs:     runHandler,
+	})
+
+	// 10. 创建 HTTP Server
+	api := &http.Server{
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
 	var wg sync.WaitGroup
 
-	// 9. 启动 OutboxPublisher
+	// 11. 启动 OutboxPublisher
 	outboxErr := make(chan error, 1)
 
 	wg.Add(1)
@@ -96,7 +104,7 @@ func main() {
 		outboxErr <- outboxPublisher.Run(signalCtx)
 	}()
 
-	// 9. 启动 RabbitMQ 结果消费者
+	// 12. 启动 RabbitMQ 结果消费者
 	consumerErr := make(chan error, 1)
 
 	wg.Add(1)
@@ -108,7 +116,7 @@ func main() {
 		)
 	}()
 
-	// 10. 启动 HTTP Server
+	// 13. 启动 HTTP Server
 	serverErr := make(chan error, 1)
 
 	go func() {
@@ -116,7 +124,7 @@ func main() {
 		serverErr <- api.ListenAndServe()
 	}()
 
-	// 11. 等待退出信号或服务异常
+	// 14. 等待退出信号或服务异常
 	select {
 	case err := <-serverErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -129,9 +137,9 @@ func main() {
 		}
 
 	case err := <-outboxErr:
-    if err != nil && !errors.Is(err, context.Canceled) {
-        log.Printf("Outbox publisher error: %v", err)
-    }
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("Outbox publisher error: %v", err)
+		}
 
 	case <-signalCtx.Done():
 		log.Println("Received shutdown signal")
@@ -139,7 +147,7 @@ func main() {
 
 	stop()
 
-	// 12. 优雅关闭 HTTP Server
+	// 15. 优雅关闭 HTTP Server
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
 		10*time.Second,
@@ -156,7 +164,11 @@ func main() {
 		log.Println("HTTP server stopped gracefully")
 	}
 
+	// 16. 等待后台任务退出
 	wg.Wait()
+
+	// 17. 关闭 Browser Manager，避免 Chrome 子进程残留
+	mgr.Close()
 
 	log.Println("Go service stopped")
 }
