@@ -32,35 +32,41 @@ type ArtifactStore struct {
 }
 
 func (s *ArtifactStore) Register(input ArtifactInput) (string, error) {
+	if err := validateArtifact(input); err != nil {
+		return "", err
+	}
+	id := fmt.Sprintf("artifact_%d", len(s.artifacts)+1)
+	s.artifacts = append(s.artifacts, Artifact{ID: id, ArtifactInput: input})
+	return id, nil
+}
+
+func validateArtifact(input ArtifactInput) error {
 	if strings.TrimSpace(input.RunID) == "" || strings.TrimSpace(input.SessionID) == "" {
-		return "", fmt.Errorf("run ID and session ID are required")
+		return fmt.Errorf("run ID and session ID are required")
 	}
 	if input.Kind != ArtifactScreenshot && input.Kind != ArtifactDownload {
-		return "", fmt.Errorf("unsupported artifact kind %q", input.Kind)
+		return fmt.Errorf("unsupported artifact kind %q", input.Kind)
 	}
 	if input.StepNo < 0 {
-		return "", fmt.Errorf("invalid step number %d", input.StepNo)
+		return fmt.Errorf("invalid step number %d", input.StepNo)
 	}
 
 	file, err := os.Open(input.Path)
 	if err != nil {
-		return "", fmt.Errorf("open artifact: %w", err)
+		return fmt.Errorf("open artifact: %w", err)
 	}
 	info, statErr := file.Stat()
 	closeErr := file.Close()
 	if statErr != nil {
-		return "", fmt.Errorf("stat artifact: %w", statErr)
+		return fmt.Errorf("stat artifact: %w", statErr)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("artifact must be a regular file")
+		return fmt.Errorf("artifact must be a regular file")
 	}
 	if closeErr != nil {
-		return "", fmt.Errorf("close artifact: %w", closeErr)
+		return fmt.Errorf("close artifact: %w", closeErr)
 	}
-
-	id := fmt.Sprintf("artifact_%d", len(s.artifacts)+1)
-	s.artifacts = append(s.artifacts, Artifact{ID: id, ArtifactInput: input})
-	return id, nil
+	return nil
 }
 
 func (s *ArtifactStore) ByRun(runID string) []Artifact {

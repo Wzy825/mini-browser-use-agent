@@ -11,49 +11,43 @@ import (
 	"minibrowser/backend/internal/evaluation"
 )
 
-// 首轮联调只读取启动时提供的标题任务快照。
-type runQueries struct {
-	runs       []evaluation.TitleCase
-	events     []evaluation.StepEvent
-	artifacts  []evaluation.Artifact
-	recordings map[string]evaluation.Recording
+type runSource interface {
+	Snapshot(runID string) (evaluation.RunSnapshot, bool)
 }
 
-func (q *runQueries) withRun(handle func(http.ResponseWriter, *http.Request, evaluation.TitleCase)) http.HandlerFunc {
+func withRun(source runSource, handle func(http.ResponseWriter, *http.Request, evaluation.RunSnapshot)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("runId")
-		for _, run := range q.runs {
-			if run.RunID == id {
-				handle(w, r, run)
-				return
-			}
+		run, ok := source.Snapshot(r.PathValue("runId"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "RUN_NOT_FOUND", "运行不存在")
+			return
 		}
-		writeError(w, http.StatusNotFound, "RUN_NOT_FOUND", "运行不存在")
+		handle(w, r, run)
 	}
 }
 
-func (q *runQueries) timeline(w http.ResponseWriter, _ *http.Request, run evaluation.TitleCase) {
+func timeline(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"run_id": run.RunID,
-		"steps":  evaluation.StepsForRun(q.events, run.RunID),
+		"steps":  run.Steps,
 	})
 }
 
-func (q *runQueries) listArtifacts(w http.ResponseWriter, _ *http.Request, run evaluation.TitleCase) {
+func listArtifacts(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"run_id":    run.RunID,
-		"artifacts": evaluation.ArtifactsForRun(q.artifacts, run.RunID),
+		"artifacts": run.Artifacts,
 	})
 }
 
-func (q *runQueries) replay(w http.ResponseWriter, r *http.Request, run evaluation.TitleCase) {
+func replay(w http.ResponseWriter, r *http.Request, run evaluation.RunSnapshot) {
 	query, queryErr := url.ParseQuery(r.URL.RawQuery)
 	step, err := strconv.ParseUint(query.Get("step_no"), 10, 31)
 	if queryErr != nil || len(query["step_no"]) != 1 || err != nil || step == 0 {
 		writeError(w, http.StatusBadRequest, "INVALID_STEP_NO", "请提供一个正整数 step_no")
 		return
 	}
-	position, err := evaluation.LocateReplay(run.RunID, int(step), q.events, q.recordings)
+	position, err := run.Recording.Locate(run.RunID, int(step), run.Steps)
 	if errors.Is(err, evaluation.ErrReplayNotFound) {
 		writeError(w, http.StatusNotFound, "REPLAY_NOT_FOUND", "录像或步骤不存在")
 		return
@@ -71,8 +65,8 @@ func (q *runQueries) replay(w http.ResponseWriter, r *http.Request, run evaluati
 	})
 }
 
-func (q *runQueries) evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.TitleCase) {
-	verdict, err := evaluation.JudgeTitle(run, q.events)
+func evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot) {
+	verdict, err := evaluation.JudgeTitle(run.TitleCase, run.Steps)
 	if err != nil {
 		log.Printf("judge title: %v", err)
 		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "当前运行暂不能评测")

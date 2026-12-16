@@ -71,6 +71,22 @@ Invoke-RestMethod "$run/evaluation"
 
 Go 路由同时支持 HEAD。对上述路径使用 POST 等不支持的方法时，路由器直接返回 HTTP 405 和纯文本。
 
+## 执行模块如何写入运行记录
+
+在同一个 Go 进程里创建一次 `store := &evaluation.RunStore{}`，把该指针传给执行模块，用 `server.NewRouterWithRuns(store)` 创建 HTTP 路由。四个 GET 接口在每次请求时读取该运行的最新快照，无需重启。不要为每次任务重新创建存储。默认入口的 `NewRouter()` 使用空存储，`-demo` 使用独立的只读样例。
+
+| 调用 | 交接要求 |
+| --- | --- |
+| `store.Start(runID, sessionID, expected)` | 会话就绪后登记，初始状态为 `running`。同一会话重跑时换用新运行编号。普通任务的预期标题可留空，此时评测查询返回 409。 |
+| `store.AppendStep(event)` | 每次动作结束后提交一个 `evaluation.StepEvent`，带运行和会话编号、步号、时间、动作及 `succeeded` 或 `failed`。记录页面变化和实际反馈，失败时附错误。步号范围与回放查询一致，可乱序到达，不可重复。 |
+| `store.RegisterArtifact(input)` | `evaluation.ArtifactInput` 提供匹配的运行和会话编号、种类和可读的本地常规文件路径。指定步号时须先写入该步，无法确定来源时用 0。成功返回产物编号。 |
+| `store.RegisterRecording(runID, sessionID, recording)` | 每次运行登记一次 `evaluation.Recording`，提供可对外返回的录像引用和真实起始时间。引用中不要包含凭据。 |
+| `store.Finish(runID, status, actual)` | 所有步骤写完后提交 `succeeded` 或 `failed` 和实际结果。结束后只能补登记产物和录像，不能修改步骤或最终结果。 |
+
+调用方需检查每次写入返回的错误。运行记录仅保存在内存中，进程退出后丢失。文件只登记引用，录像登记不验证播放。当前没有对外写入接口。
+
+在 `backend` 目录运行 `go test -v ./internal/server -run '^TestLiveRunQueries$'`，可复现[模拟执行与查询流程](internal/server/live_runs_test.go)。同一会话执行两次任务，分别检查标题通过和第 2 步点击超时，并在结束后补登记截图与录像。
+
 ## 读代码的顺序
 
 1. `cmd/api/main.go` 读取监听地址，组装并启动 HTTP 服务。
