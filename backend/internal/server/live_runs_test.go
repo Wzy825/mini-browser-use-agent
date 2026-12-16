@@ -1,14 +1,79 @@
 package server
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"minibrowser/backend/internal/browser"
 	"minibrowser/backend/internal/evaluation"
+	"minibrowser/backend/internal/runs"
 )
+
+func TestSharedRouter(t *testing.T) {
+	db, err := runs.OpenSQLite(filepath.Join(t.TempDir(), "runs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := &evaluation.RunStore{}
+	router := NewRouter(Deps{
+		Runs:        runs.NewRunHandler(runs.NewRunService(runs.NewSQLiteRunRepository(db))),
+		Evaluations: store,
+	})
+	var health struct{ Status string }
+	getJSON(t, router, "/health", 200, &health)
+	if health.Status != "ok" {
+		t.Fatal(health)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/runs", strings.NewReader(`{"goal":"读取标题","startUrl":"https://example.org"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	var created runs.CreateRunResponse
+	if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &created) != nil || created.RunID == "" {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var task runs.GetRunResponse
+	getJSON(t, router, "/runs/"+created.RunID, 200, &task)
+	if task.RunID != created.RunID || task.Status != runs.RunStatusPending {
+		t.Fatal(task)
+	}
+	var recording browser.RecordingResp
+	getJSON(t, router, "/api/v1/sessions/session_1/recording", 200, &recording)
+	if recording.SessionID != "session_1" {
+		t.Fatal(recording)
+	}
+
+	// 任务创建和评测登记是独立操作。只有执行模块写入后才有时间轴。
+	path := "/api/runs/" + created.RunID + "/timeline"
+	var problem struct{ Code string }
+	getJSON(t, router, path, 404, &problem)
+	if problem.Code != "RUN_NOT_FOUND" {
+		t.Fatal(problem)
+	}
+	if err := store.Start(created.RunID, recording.SessionID, "销售概览"); err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		RunID string `json:"run_id"`
+	}
+	getJSON(t, router, path, 200, &view)
+	if view.RunID != created.RunID {
+		t.Fatal(view)
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, path, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HEAD %s: %d", path, rec.Code)
+	}
+}
 
 // 同一路由实例在执行前、执行中和结束后读取同一会话的两次运行。
 func TestLiveRunQueries(t *testing.T) {

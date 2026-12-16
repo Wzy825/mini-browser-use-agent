@@ -30,7 +30,7 @@ func (q runQueries) Snapshot(id string) (evaluation.RunSnapshot, bool) {
 }
 
 // NewDemoRouter 提供同一会话的两次模拟运行。文件和录像仅有示例元数据。
-func NewDemoRouter() *http.ServeMux {
+func NewDemoRouter() http.Handler {
 	start := time.Date(2026, 12, 15, 2, 0, 0, 0, time.UTC)
 	retry := start.Add(time.Minute)
 	const session = "session_001"

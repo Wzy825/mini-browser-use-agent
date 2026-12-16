@@ -1,8 +1,10 @@
 # Mini Browser Use Agent 后端
 
-第一版使用一个 Go 模块和一个 HTTP 服务。团队共用启动入口，各自维护业务包。需要 Go 1.22 或更高版本。
+第一版使用一个 Go 模块和一个 Gin HTTP 服务。团队共用启动入口，各自维护业务包。需要 Go 1.26 或更高版本。
 
 ## 本地启动
+
+默认服务需要可用的 RabbitMQ（通过 `RABBITMQ_URL` 配置）和可写的 SQLite 路径（`DB_PATH` 默认是 `./data/agent.db`）。只验证评测接口时，可直接使用下文的 `-demo` 模式。
 
 在项目根目录打开 PowerShell，执行以下命令。
 
@@ -21,7 +23,9 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 ## 运行详情查询接口
 
-默认启动时没有运行数据。要使用模拟记录，先停止原服务，在 `backend` 目录执行 `go run ./cmd/api -demo`。该模式只读，包含同一会话 `session_001` 的两次运行。文件和录像仅提供模拟元数据，没有下载或播放服务。当前仅供本地联调，尚未接入真实 Agent、持久化或用户鉴权。
+默认服务的 `/runs` 使用 SQLite，四个评测查询使用独立的内存存储。任务创建后，执行模块仍需登记评测记录。当前启动入口尚未将真实 Agent 事件写入该存储。
+
+要使用模拟记录，在 `backend` 目录执行 `go run ./cmd/api -demo`，确保监听端口空闲。该模式跳过 SQLite、RabbitMQ 和浏览器初始化，只提供健康检查和四个只读查询，包含同一会话 `session_001` 的两次运行。文件和录像仅提供模拟元数据，没有下载或播放服务。当前仅供本地联调，尚未接入用户鉴权。
 
 在另一个 PowerShell 窗口执行以下请求。将 `run_failed` 替换为 `run_ok` 可查看成功样例。
 
@@ -69,11 +73,11 @@ Invoke-RestMethod "$run/evaluation"
 | 500 | `INVALID_REPLAY_DATA` | 录像或步骤时间缺失，或步骤早于录像开始 |
 | 500 | `ENCODING_FAILED` | 响应无法编码为 JSON |
 
-Go 路由同时支持 HEAD。对上述路径使用 POST 等不支持的方法时，路由器直接返回 HTTP 405 和纯文本。
+四个查询同时支持 HEAD。使用 POST 等不支持的方法时，Gin 返回 HTTP 405。默认服务返回 JSON 错误对象，演示模式返回纯文本。
 
 ## 执行模块如何写入运行记录
 
-在同一个 Go 进程里创建一次 `store := &evaluation.RunStore{}`，把该指针传给执行模块，用 `server.NewRouterWithRuns(store)` 创建 HTTP 路由。四个 GET 接口在每次请求时读取该运行的最新快照，无需重启。不要为每次任务重新创建存储。默认入口的 `NewRouter()` 使用空存储，`-demo` 使用独立的只读样例。
+在同一个 Go 进程里创建一次 `store := &evaluation.RunStore{}`，把该指针传给执行模块，并在现有 `server.NewRouter(server.Deps{...})` 的依赖中加上 `Evaluations: store`，保留 `Runs` 和 `Sessions`。仅测试评测功能时可用 `server.NewRouterWithRuns(store)`。四个 GET 接口在每次请求时读取该运行的最新快照，无需重启。不要为每次任务重新创建存储。
 
 | 调用 | 交接要求 |
 | --- | --- |
@@ -92,7 +96,7 @@ Go 路由同时支持 HEAD。对上述路径使用 POST 等不支持的方法时
 1. `cmd/api/main.go` 读取监听地址，组装并启动 HTTP 服务。
 2. `internal/server/router.go` 注册路由。收到 `GET /health` 时，处理函数写回 JSON。
 3. `internal/server/runs.go` 处理四个查询，`internal/server/demo.go` 提供可选的模拟数据。
-4. `internal/server/router_test.go` 和 `internal/server/runs_test.go` 使用同一个路由处理测试请求，无需先启动进程。
+4. `internal/server/live_runs_test.go` 验证任务、会话与评测路由共用一个服务，以及运行记录的动态写入。`internal/server/runs_test.go` 验证演示数据和错误响应。
 
 ## 队友怎样接入业务模块
 

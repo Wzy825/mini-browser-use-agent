@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -77,18 +76,4 @@ func evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"code": code, "message": message})
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	body, err := json.Marshal(value)
-	if err != nil {
-		log.Printf("encode JSON: %v", err)
-		status = http.StatusInternalServerError
-		body = []byte(`{"code":"ENCODING_FAILED","message":"响应编码失败"}`)
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	if _, err := w.Write(body); err != nil {
-		log.Printf("write JSON: %v", err)
-	}
 }
