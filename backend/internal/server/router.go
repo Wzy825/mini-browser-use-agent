@@ -6,14 +6,18 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
-
 	"minibrowser/backend/internal/browser"
+	"minibrowser/backend/internal/runs"
+
+	"github.com/gin-gonic/gin"
 )
 
 // Deps 是路由层的外部依赖。
 // 字段为 nil 表示该能力还没接上：对应路由返回 501，不假装成功、也不编造业务错误码。
 type Deps struct {
+	// Agent 执行路由
+	Runs *runs.RunHandler
+
 	// GET /api/v1/sessions/{id}/tabs
 	// 实现方（session 层）持 tabState，调 Response(sessionID) 即可。
 	Tabs func(sessionID string) (browser.TabsResp, error)
@@ -25,6 +29,7 @@ type Deps struct {
 	// DELETE /api/v1/profiles/{id}
 	// 实现方持 browser.ProfileStore，调 browser.DeleteProfile(store, projectID, id, time.Now())。
 	DeleteProfile func(projectID, profileID string) (browser.DeleteProfileResp, error)
+
 	// 会话管理（L2）。nil 时 /sessions 相关路由返回 501。
 	Sessions *browser.Manager
 }
@@ -46,6 +51,19 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+
+	// Agent 执行路由
+	if d.Runs != nil {
+		r.POST("/runs", d.Runs.CreateRun)
+		r.GET("/runs/:runId", d.Runs.GetRun)
+	} else {
+		r.POST("/runs", func(c *gin.Context) {
+			notImplemented(c.Writer, "Agent Run")
+		})
+		r.GET("/runs/:runId", func(c *gin.Context) {
+			notImplemented(c.Writer, "Agent Run")
+		})
+	}
 
 	// tab：只读枚举。切换不在这里，走 act{focus_tab}，否则丢了 run_id/step_no。
 	r.GET("/api/v1/sessions/:id/tabs", d.adapt(d.handleTabs))
