@@ -2,12 +2,19 @@ import { sampleRuns } from './sampleRuns.js'
 
 const STORAGE_KEY = 'mini-browser-use-agent:mock-runs'
 
+// 首次使用时还没有本地任务，返回空对象。
+function readRuns() {
+  return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+}
+
+// localStorage 只保存字符串，写入前将任务对象转为 JSON。
+function saveRuns(runs) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(runs))
+}
+
 //调用方式与真实请求一致，即使这里没有网络请求
 export async function createRun({ goal, startUrl }, mockSettings) {
-  const runs = JSON.parse(
-    //首次没有存储内容时，使用空对象
-    localStorage.getItem(STORAGE_KEY) ?? '{}',
-  )
+  const runs = readRuns()
 
   const runId = `mock_${crypto.randomUUID()}`
 
@@ -23,7 +30,7 @@ export async function createRun({ goal, startUrl }, mockSettings) {
     steps: [],
   }
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(runs))
+  saveRuns(runs)
 
   return {
     runId,
@@ -34,9 +41,15 @@ export async function createRun({ goal, startUrl }, mockSettings) {
 // 本地列表辅助函数，尚未调用后端任务列表接口。
 export function listRuns() {
   try {
-    const runs = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
-    // 样例只在读取时合并，不写入用户的本地任务。
-    return [...sampleRuns, ...Object.values(runs).reverse()]
+    const runs = readRuns()
+    // 本地修改过的样例仍显示在原来的位置。
+    const samples = sampleRuns.map(run => runs[run.runId] ?? run)
+
+    // 排除已经展示过的样例，避免同一任务出现两次。
+    const sampleIds = new Set(sampleRuns.map(run => run.runId))
+    const createdRuns = Object.values(runs).filter(run => !sampleIds.has(run.runId))
+
+    return [...samples, ...createdRuns.reverse()]
   } catch {
     return [...sampleRuns]
   }
@@ -44,29 +57,60 @@ export function listRuns() {
 
 // 每次从浏览器存储读取，刷新页面后仍能查询同一个任务。
 export async function getRun(runId) {
+  const runs = readRuns()
+
+  // 先读取本地修改，未修改过的样例才使用初始状态。
+  if (Object.hasOwn(runs, runId)) {
+    return runs[runId]
+  }
+
   const sample = sampleRuns.find(run => run.runId === runId)
   if (sample) return sample
 
-  const runs = JSON.parse(
-    localStorage.getItem(STORAGE_KEY) ?? '{}',
-  )
+  // 模拟 Axios 的 HTTP 错误结构，页面可使用同样的错误处理。
+  const error = new Error('任务不存在')
+  error.response = {
+    status: 404,
+    data: {
+      error: {
+        code: 'RUN_NOT_FOUND',
+        message: '任务不存在',
+      },
+    },
+  }
 
-  if (!Object.hasOwn(runs, runId)) {
-    const error = new Error('任务不存在')
+  throw error
+}
 
-    // 模拟 Axios 的 HTTP 错误结构，页面可使用同样的错误处理。
+// 模拟暂停和恢复。任务不存在时，沿用 getRun 的 404 错误。
+export async function submitRunAction(runId, action) {
+  const run = await getRun(runId)
+  let nextStatus
+
+  if (action === 'pause' && run.status === 'running') {
+    nextStatus = 'paused'
+  } else if (action === 'resume' && run.status === 'paused') {
+    nextStatus = 'running'
+  } else {
+    // 重复暂停、恢复已结束的任务等操作都不应改变任务状态。
+    const error = new Error('当前任务状态不允许此操作')
     error.response = {
-      status: 404,
+      status: 409,
       data: {
         error: {
-          code: 'RUN_NOT_FOUND',
-          message: '任务不存在',
+          code: 'INVALID_RUN_STATE',
+          message: error.message,
         },
       },
     }
-
     throw error
   }
 
-  return runs[runId]
+  // 只更新状态，保留原任务的执行步骤和浏览器会话。
+  const runs = readRuns()
+  runs[runId] = { ...run, status: nextStatus }
+  saveRuns(runs)
+
+  // 与真实接口保持一致，操作后的状态由详情轮询获取。
+  return { runId, action, accepted: true }
 }

@@ -8,12 +8,39 @@
   color: #8b7e70;
 }
 
+/* 任务运行页顶部操作栏 */
 .run-heading {
   display: flex;
-  align-items: center;
   justify-content: space-between;
+  align-items: center;
   gap: 20px;
-  margin: 20px 0 26px;
+  margin-bottom: 20px;
+}
+
+/* 左侧任务信息 */
+.run-heading-info {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+/* 任务标题 */
+.run-heading-info h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+/* 运行时间 */
+.run-duration {
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* 顶部操作按钮 */
+.run-heading .ant-btn {
+  min-width: 106px;
+  height: 38px;
 }
 
 .run-heading h1 {

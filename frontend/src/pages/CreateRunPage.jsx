@@ -5,7 +5,8 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { cases } from '../mocks/cases'
-import { createRun, listRuns } from '../mocks/runs'
+import { listRuns } from '../services/runs'
+import { useCreateRunMutation } from '../api/runsApi'
 import './CreateRunPage.css'
 
 const statusLabels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' }
@@ -79,8 +80,10 @@ export default function CreateRunPage() {
   const [params, setParams] = useSearchParams()
   const selectedCase = cases.find(item => item.id === params.get('case'))
   const panelOpen = Boolean(selectedCase) || params.has('new')
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState('')
+  // 请求状态交给 RTK Query，表单校验提示由页面管理。
+  const [createRun, { isLoading: submitting, error: createError, reset }] = useCreateRunMutation()
+  const [validationError, setValidationError] = useState('')
+  const error = validationError || (createError && (createError.message || '创建失败，请稍后重试'))
   const [filter, setFilter] = useState('all')
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 10
@@ -107,25 +110,25 @@ export default function CreateRunPage() {
     const goal = formData.get('goal').trim()
     const startUrl = formData.get('startUrl').trim()
     if (!goal || !startUrl) {
-      setError('请填写任务目标和测试页地址')
+      setValidationError('请填写任务目标和测试页地址')
       return
     }
-    setSubmitting(true)
-    setError('')
-    try {
-      // 第二个参数仅供 Mock 保存，不改变 POST /runs 的请求体。
-      const created = await createRun({ goal, startUrl }, {
+    setValidationError('')
+    const { data: created } = await createRun({
+      goal,
+      startUrl,
+      mockSettings: {
         profile: formData.get('profile'),
         format: formData.get('format'),
         timeLimit: formData.get('timeLimit'),
         record: formData.has('record'),
         confirmSensitive: formData.has('confirmSensitive'),
-      })
+      },
+    })
+
+    // 请求失败时留在表单，错误信息由 Hook 提供。
+    if (created?.runId) {
       navigate(`/runs/${encodeURIComponent(created.runId)}`)
-    } catch (error) {
-      setError(error.message || '创建失败，请稍后重试')
-    } finally {
-      setSubmitting(false)
     }
   }
 
@@ -260,7 +263,11 @@ export default function CreateRunPage() {
       {panelOpen && <aside className="create-panel" aria-labelledby="create-heading">
         <div className="panel-heading">
           <h2 id="create-heading">新建任务</h2>
-          <button className="close-button" aria-label="关闭新建任务" onClick={() => setParams({}, { replace: true })}>
+          <button className="close-button" aria-label="关闭新建任务" disabled={submitting} onClick={() => {
+            reset()
+            setValidationError('')
+            setParams({}, { replace: true })
+          }}>
             <X size={20} />
           </button>
         </div>
