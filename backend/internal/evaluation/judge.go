@@ -7,18 +7,18 @@ import (
 
 // TitleCase 表示一条等待评测的标题读取任务。
 type TitleCase struct {
-	RunID    string
-	Status   string
-	Expected string
-	Actual   string
+	RunID    string `json:"run_id"`
+	Status   string `json:"status"`
+	Expected string `json:"expected"`
+	Actual   string `json:"actual"`
 }
 
 // Verdict 表示一条任务的评测结论。
 type Verdict struct {
 	TitleCase
-	Passed     bool
-	FailedStep int
-	Reason     string
+	Passed     bool   `json:"passed"`
+	FailedStep int    `json:"failed_step,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // JudgeTitle 根据运行状态和实际标题判定任务是否通过。

@@ -7,16 +7,20 @@ import (
 	"net/http"
 
 	"minibrowser/backend/internal/browser"
+	"minibrowser/backend/internal/evaluation"
 	"minibrowser/backend/internal/runs"
 
 	"github.com/gin-gonic/gin"
 )
 
 // Deps 是路由层的外部依赖。
-// 字段为 nil 表示该能力还没接上：对应路由返回 501，不假装成功、也不编造业务错误码。
+// 除评测查询使用空存储外，未接入的业务能力返回 501。
 type Deps struct {
 	// Agent 执行路由
 	Runs *runs.RunHandler
+
+	// 与执行模块共享的运行详情，独立于任务的 SQLite 仓库。
+	Evaluations *evaluation.RunStore
 
 	// GET /api/v1/sessions/{id}/tabs
 	// 实现方（session 层）持 tabState，调 Response(sessionID) 即可。
@@ -34,23 +38,39 @@ type Deps struct {
 	Sessions *browser.Manager
 }
 
-func NewRouter(deps ...Deps) *gin.Engine {
-	var d Deps
-	if len(deps) > 0 {
-		d = deps[0]
-	} else {
-		log.Printf("server: NewRouter 没传 Deps，所有业务路由将返回 501")
-	}
-
+// newRouter 只注册正式服务和只读演示共用的查询接口。
+func newRouter(source runSource) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode) // 等 main.go 统一设置后，这行可删
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
-	// 让"路径存在但方法不对"回 405（gin 默认 404），router_test.go 靠这个继续通过
 	r.HandleMethodNotAllowed = true
 
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+
+	methods := []string{http.MethodGet, http.MethodHead}
+	group := r.Group("/api/runs/:runId")
+	group.Match(methods, "/timeline", adapt(withRun(source, timeline)))
+	group.Match(methods, "/artifacts", adapt(withRun(source, listArtifacts)))
+	group.Match(methods, "/replay", adapt(withRun(source, replay)))
+	group.Match(methods, "/evaluation", adapt(withRun(source, evaluate)))
+	return r
+}
+
+func NewRouterWithRuns(store *evaluation.RunStore) *gin.Engine {
+	return NewRouter(Deps{Evaluations: store})
+}
+
+func NewRouter(deps ...Deps) *gin.Engine {
+	var d Deps
+	if len(deps) > 0 {
+		d = deps[0]
+	}
+	if d.Evaluations == nil {
+		d.Evaluations = &evaluation.RunStore{}
+	}
+	r := newRouter(d.Evaluations)
 
 	// Agent 执行路由
 	if d.Runs != nil {
@@ -66,22 +86,22 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	}
 
 	// tab：只读枚举。切换不在这里，走 act{focus_tab}，否则丢了 run_id/step_no。
-	r.GET("/api/v1/sessions/:id/tabs", d.adapt(d.handleTabs))
+	r.GET("/api/v1/sessions/:id/tabs", adapt(d.handleTabs))
 
 	// 录像来源：本期恒返回 recording=null + note，不依赖任何实现。
-	r.GET("/api/v1/sessions/:id/recording", d.adapt(d.handleRecording))
+	r.GET("/api/v1/sessions/:id/recording", adapt(d.handleRecording))
 
 	// Profile：改名 / 软删
-	r.PATCH("/api/v1/profiles/:id", d.adapt(d.handleRenameProfile))
-	r.DELETE("/api/v1/profiles/:id", d.adapt(d.handleDeleteProfile))
+	r.PATCH("/api/v1/profiles/:id", adapt(d.handleRenameProfile))
+	r.DELETE("/api/v1/profiles/:id", adapt(d.handleDeleteProfile))
 
 	// 会话：建 / 查 / 停
-	r.POST("/api/v1/sessions", d.adapt(d.handleCreateSession))
-	r.GET("/api/v1/sessions/:id", d.adapt(d.handleGetSession))
-	r.PATCH("/api/v1/sessions/:id", d.adapt(d.handleStopSession))
+	r.POST("/api/v1/sessions", adapt(d.handleCreateSession))
+	r.GET("/api/v1/sessions/:id", adapt(d.handleGetSession))
+	r.PATCH("/api/v1/sessions/:id", adapt(d.handleStopSession))
 
-	r.POST("/api/v1/sessions/:id/observe", d.adapt(d.handleObserve))
-	r.POST("/api/v1/sessions/:id/act", d.adapt(d.handleAct))
+	r.POST("/api/v1/sessions/:id/observe", adapt(d.handleObserve))
+	r.POST("/api/v1/sessions/:id/act", adapt(d.handleAct))
 	// 框架级兜底：404/405 也返回统一 JSON，别让前端拿到 "404 page not found" 纯文本。
 	// 这两个码是框架级的，不进浏览器业务码表（不参与 Retryable/KnownCode）。
 	r.NoRoute(func(c *gin.Context) {
@@ -104,7 +124,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 
 // adapt 把 gin 的路径参数写回标准库 Request，让 http.HandlerFunc 原样工作。
 // 依赖 Go 1.22 的 Request.SetPathValue：这样 r.PathValue("id") 在 gin 下也成立。
-func (d Deps) adapt(h http.HandlerFunc) gin.HandlerFunc {
+func adapt(h http.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		for _, p := range c.Params {
 			c.Request.SetPathValue(p.Key, p.Value)
@@ -197,10 +217,18 @@ func (d Deps) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 
 // ── 出口 ───────────────────────────────────────────────
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		log.Printf("encode JSON: %v", err)
+		status = http.StatusInternalServerError
+		body = []byte(`{"code":"ENCODING_FAILED","message":"响应编码失败"}`)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	if _, err := w.Write(body); err != nil {
+		log.Printf("write JSON: %v", err)
+	}
 }
 
 // writeCodeError 把业务层的 CodeError 翻成 HTTP。

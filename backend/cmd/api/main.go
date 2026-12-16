@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"net/http"
 	"os"
@@ -18,9 +19,25 @@ import (
 )
 
 func main() {
+	demo := flag.Bool("demo", false, "serve simulated evaluation runs")
+	flag.Parse()
+
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
+	}
+
+	if *demo {
+		api := &http.Server{
+			Addr:              addr,
+			Handler:           server.NewDemoRouter(),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		log.Printf("Starting demo API on %s", addr)
+		if err := api.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	dbPath := os.Getenv("DB_PATH")
