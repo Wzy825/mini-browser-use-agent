@@ -28,14 +28,14 @@ type AgentRequestPublisher interface {
 }
 
 type RunService struct {
-	repo      RunRepository
+	repo RunRepository
 }
 
 func NewRunService(
 	repo RunRepository,
 ) *RunService {
 	return &RunService{
-		repo:      repo,
+		repo: repo,
 	}
 }
 
@@ -66,7 +66,7 @@ func (s *RunService) CreateRun(
 		return nil, fmt.Errorf("generate message id: %w", err)
 	}
 
-	now:= time.Now().UTC()
+	now := time.Now().UTC()
 
 	// 3. 初始化 Run
 	run := &Run{
@@ -81,25 +81,25 @@ func (s *RunService) CreateRun(
 	// 6. 构造发送给 Python 的请求
 	request := agent.AgentExecuteRequest{
 		MessageID: messageID,
-		RunID: runID,
-		Goal: req.Goal,
-		StartURL: req.StartURL,
+		RunID:     runID,
+		Goal:      req.Goal,
+		StartURL:  req.StartURL,
 		Timestamp: now,
 	}
 
 	payload, err := json.Marshal(request)
-	if err != nil{
-		return  nil, fmt.Errorf("marshl agent request: %w",err)
+	if err != nil {
+		return nil, fmt.Errorf("marshl agent request: %w", err)
 	}
 
 	message := &OutboxMessage{
-		MessageID: messageID,
-		RunID: runID,
+		MessageID:  messageID,
+		RunID:      runID,
 		RoutingKey: "agent.execute",
-		Payload: string(payload),
-		Status: OutboxStatusPending,
-		Attempts: 0,
-		CreatedAt: now,
+		Payload:    string(payload),
+		Status:     OutboxStatusPending,
+		Attempts:   0,
+		CreatedAt:  now,
 	}
 
 	if err := s.repo.CreateWithOutbox(ctx, run, message); err != nil {
@@ -141,27 +141,54 @@ func (s *RunService) HandleExecutionResult(
 	ctx context.Context,
 	result agent.AgentExecuteResult,
 ) error {
-
-	if result.Status == agent.ExecuteStatusRunning{
-		return s.repo.UpdateStatus(
+	// Worker 通知任务开始执行。
+	if result.Status == agent.ExecuteStatusRunning {
+		err := s.repo.UpdateStatus(
 			ctx,
 			result.RunID,
 			RunStatusRunning,
 		)
+		return classifyExecutionResultError(err)
 	}
 
+	// 将 Agent 状态转换为 Go 端状态。
 	status, err := ToRunStatus(result.Status)
 	if err != nil {
-		return err
+		// 不支持的状态属于永久错误。
+		return fmt.Errorf("%w: %w", agent.ErrPermanentResult, err)
 	}
 
-	return s.repo.UpdateExecutionResult(
+	// 保存最终执行结果。
+	err = s.repo.UpdateExecutionResult(
 		ctx,
 		result.RunID,
 		status,
 		result.Result,
 		result.Error,
 	)
+
+	return classifyExecutionResultError(err)
+}
+
+// classifyExecutionResultError 将 Repository 错误分类，
+// 供 RabbitMQ Consumer 判断是否重试。
+func classifyExecutionResultError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	// Run 不存在：重试也无法解决。
+	if errors.Is(err, ErrRunNotFound) {
+		return fmt.Errorf("%w: %w", agent.ErrPermanentResult, err)
+	}
+
+	// 结果冲突：属于业务状态问题，不应该无限重试。
+	if errors.Is(err, ErrExecutionResultConflict) {
+		return fmt.Errorf("%w: %w", agent.ErrPermanentResult, err)
+	}
+
+	// 其他错误暂按临时错误处理，交给 RabbitMQ 有限重试。
+	return fmt.Errorf("%w: %w", agent.ErrTemporaryResult, err)
 }
 
 func generateRunID() (string, error) {
