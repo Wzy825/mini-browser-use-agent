@@ -1,5 +1,5 @@
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react'
-import { createRun, getRun } from '../services/runs'
+import { createRun, getRun, submitRunAction } from '../services/runs'
 
 // 兼容后端返回的错误字符串和 Mock 返回的错误对象。
 function requestError(error) {
@@ -34,6 +34,21 @@ export const runsApi = createApi({
             }
         }),
 
+        // 操作受理后仍以详情接口返回的任务状态为准。
+        submitRunAction: builder.mutation({
+            async queryFn({ runId, action }) {
+                try {
+                    const data = await submitRunAction(runId, action)
+                    if (data?.accepted !== true) {
+                        return { error: { status: 'NOT_ACCEPTED', message: '任务操作未获确认，请查看最新状态。' } }
+                    }
+                    return { data }
+                } catch (error) {
+                    return { error: requestError(error) }
+                }
+            }
+        }),
+
         // 查询任务详情
         getRun: builder.query({
 
@@ -54,4 +69,4 @@ export const runsApi = createApi({
 })
 
 // 导出自动生成的 Hook
-export const { useGetRunQuery, useCreateRunMutation } = runsApi
+export const { useGetRunQuery, useCreateRunMutation, useSubmitRunActionMutation } = runsApi

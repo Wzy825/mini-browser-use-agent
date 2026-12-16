@@ -1,8 +1,50 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import BrowserPreview from '../components/BrowserPreview'
 import { Link, useParams } from 'react-router-dom'
 import './RunDetailPage.css'
-import { runsApi, useGetRunQuery } from '../api/runsApi'
+import { runsApi, useGetRunQuery, useSubmitRunActionMutation } from '../api/runsApi'
+import {Button, Space, Divider} from 'antd'
+import { Pause, Square, Play} from 'lucide-react'
+
+function RunToggleButton({ runId, status, stale }) {
+  const [submitAction, { isLoading, isSuccess, error }] = useSubmitRunActionMutation()
+  const [delayed, setDelayed] = useState(false)
+  const isPaused = status === 'paused'
+  const label = isPaused ? '恢复' : '暂停'
+
+  // 请求成功只表示已受理。等轮询确认状态变化后，父组件会重置按钮。
+  const waiting = isLoading || isSuccess
+  const canToggle = !stale && !waiting && (status === 'running' || isPaused)
+
+  useEffect(() => {
+    if (!isSuccess) return
+    const timer = setTimeout(() => setDelayed(true), 15000)
+    return () => clearTimeout(timer)
+  }, [isSuccess])
+
+  function handleToggle() {
+    if (!canToggle) return
+    submitAction({ runId, action: isPaused ? 'resume' : 'pause' })
+  }
+
+  return (
+    <div>
+      <Button
+        shape="round"
+        disabled={!canToggle}
+        loading={waiting}
+        onClick={handleToggle}
+        icon={isPaused
+          ? <Play size={16} fill="currentColor" />
+          : <Pause size={16} fill="currentColor" />}
+      >
+        {waiting ? `${label}中…` : label}
+      </Button>
+      {error && <p role="alert" className="inline-error">{error.message || '操作失败，请稍后重试'}</p>}
+      {delayed && <p role="status">已受理，仍在等待状态更新。可刷新页面核对。</p>}
+    </div>
+  )
+}
 
 export default function RunDetailPage() {
   const { runId } = useParams()
@@ -73,11 +115,52 @@ export default function RunDetailPage() {
       )}
       <Link className="breadcrumb" to="/runs">← 任务 / 任务详情</Link>
       <header className="run-heading">
-        <h1>{run.goal || '浏览器任务'}</h1>
-        <span className={`status-badge status-badge--${run.status}`}>
-          {({ pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' })[run.status] || run.status}
-        </span>
-      </header>
+
+        {/* 左侧：任务标题、状态、运行时间 */}
+        <div className="run-heading-info">
+
+          <h1>Mini Browser Use Agent</h1>
+
+          <span className={`status-badge status-badge--${run.status}`}>
+            {({
+              pending: '启动中',
+              running: '运行中',
+              paused: '已暂停',
+              succeeded: '已完成',
+              failed: '失败',
+            })[run.status] || run.status}
+          </span>
+
+          {/* 垂直分割线 */}
+          <Divider orientation="vertical" />
+
+          {/* 暂时使用静态时间 */}
+          <span className="run-duration">已运行 02:37</span>
+
+        </div>
+
+        {/* 右侧：任务操作按钮 */}
+        <Space size={16}>
+
+          {/* 切换任务或状态变化时，仅重置按钮，不打断浏览器预览。 */}
+          <RunToggleButton
+            key={`${runId}:${run.status}`}
+            runId={runId}
+            status={run.status}
+            stale={Boolean(error)}
+          />
+
+          <Button
+            shape="round"
+            disabled
+            icon={<Square size={14} fill="currentColor" />}
+          >
+            停止
+          </Button>
+
+        </Space>
+
+</header>
 
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">

@@ -25,6 +25,15 @@ export function getRun(runId) {
     return runsApi.getRun(runId)
 }
 
+// 暂停和恢复与详情查询使用同一数据源，确保轮询能读到操作后的状态。
+export function submitRunAction(runId, action) {
+    if (useMock) {
+        return runsMock.submitRunAction(runId, action)
+    }
+
+    return runsApi.submitRunAction(runId, action)
+}
+
 //查询任务列表
 export function listRuns() {
     return runsMock.listRuns()
