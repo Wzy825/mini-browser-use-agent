@@ -1,12 +1,15 @@
 package server
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"time"
 
 	// ← 新增
 	"minibrowser/backend/internal/browser"
+
+	"github.com/gorilla/websocket"
 )
 
 func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +69,7 @@ func (d Deps) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if s.State() == browser.SessionRunning {
 		st.ReadyAt = s.Created.UTC().Format(time.RFC3339)
 	}
+	st.PreviewURL = "ws://" + r.Host + "/api/v1/sessions/" + id + "/live"
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -162,4 +166,86 @@ func (d Deps) handleAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+var liveUpgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool { return true }, // MVP：联调放开
+}
+
+func (d Deps) handleLive(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	if d.Sessions == nil {
+		notImplemented(w, "实时预览")
+		return
+	}
+	s, err := d.Sessions.Get(id)
+	if err != nil {
+		writeCodeError(w, err)
+		return
+	}
+
+	conn, err := liveUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+
+	defer conn.Close()
+	// 规则 1：第一条必须是 attached 文本帧（前端按 session_id 匹配）
+	_ = conn.WriteJSON(map[string]any{
+		"type":       "attached",
+		"session_id": s.ID,
+		"url":        "",
+		"title":      "",
+		"viewport":   map[string]int{"w": 1440, "h": 900, "dpr": 1},
+		"seq":        1,
+	})
+
+	var seq uint32 = 0
+	frames := s.SubscribeLive()
+	defer s.UnsubscribeLive(frames)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	tk := time.NewTicker(500 * time.Millisecond)
+	defer tk.Stop()
+
+	for {
+		select {
+		case <-done:
+			return
+		case jpg := <-frames:
+			seq++
+			flags := uint16(0)
+			if seq == 1 {
+				flags |= 1 // 第一帧必须是关键帧
+			}
+			buf := make([]byte, 16+len(jpg))
+			buf[0] = 'F' // FrameMagic
+			buf[1] = 1   // FrameVersion
+			binary.BigEndian.PutUint16(buf[2:4], flags)
+			binary.BigEndian.PutUint32(buf[4:8], seq)
+			binary.BigEndian.PutUint64(buf[8:16], uint64(time.Now().UnixMilli()))
+			copy(buf[16:], jpg)
+			if err := conn.WriteMessage(websocket.BinaryMessage, buf); err != nil {
+				return
+			}
+		case <-tk.C:
+			if s.State() != browser.SessionRunning {
+				_ = conn.WriteJSON(map[string]any{"type": "closed", "state": s.State()})
+				return
+			}
+		}
+	}
 }
