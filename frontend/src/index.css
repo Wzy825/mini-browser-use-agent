@@ -157,7 +157,11 @@ h3 {
   margin-left: auto;
 }
 
-.selected {
+.nav-item[href] {
+  color: inherit;
+}
+
+.nav-item[aria-current="page"] {
   background: #fae9dd;
   color: #bd460e;
   font-weight: 600;
@@ -199,7 +203,8 @@ h3 {
 }
 
 /* 任务状态标签 */
-.status-badge {
+.status-badge
+{
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -211,22 +216,74 @@ h3 {
   white-space: nowrap;
 }
 
-.status-badge::before {
+.status-badge::before
+{
   content: '';
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--status-color, currentColor);
 }
 
-.status-badge--succeeded {
-  color: #347745;
-  background: #e8f3e5;
+/* 筛选圆点和各页面的任务标签共用状态色，文字使用较深的颜色。 */
+.status-dot--pending,
+.status-badge--pending
+{
+  --status-color: #3b82f6;
 }
 
-.status-badge--failed {
+.status-badge--pending
+{
+  color: #245bb0;
+  background-color: #eaf2ff;
+}
+
+.status-dot--running,
+.status-badge--running
+{
+  --status-color: #368516;
+}
+
+.status-badge--running
+{
+  color: #306d15;
+  background-color: #eaf6e3;
+}
+
+.status-dot--paused,
+.status-badge--paused
+{
+  --status-color: #e79000;
+}
+
+.status-badge--paused
+{
+  color: #945600;
+  background-color: #fff0d7;
+}
+
+.status-dot--succeeded,
+.status-badge--succeeded
+{
+  --status-color: #808080;
+}
+
+.status-badge--succeeded
+{
+  color: #595959;
+  background-color: #efefef;
+}
+
+.status-dot--failed,
+.status-badge--failed
+{
+  --status-color: #dc3827;
+}
+
+.status-badge--failed
+{
   color: #b33024;
-  background: #fbe7e3;
+  background-color: #fbe7e3;
 }
 
 /* 加载和错误提示 */
@@ -263,6 +320,7 @@ h3 {
   }
 
   .sidebar {
+    display: flex;
     width: 100%;
     padding: 8px 12px;
     border-right: 0;
@@ -270,6 +328,11 @@ h3 {
   }
 
   .sidebar .unavailable {
+    display: none;
+  }
+
+  .header-actions time,
+  .header-divider {
     display: none;
   }
 

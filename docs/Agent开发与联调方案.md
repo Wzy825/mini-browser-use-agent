@@ -15,7 +15,7 @@
 | Agent 任务与工作流 | 罗权 | `backend/internal/agent/` | 用户目标、会话信息、可用工具和浏览器反馈 | 运行编号、任务状态、步骤事件和结果或失败原因。暂停、恢复、审批和工作流按 MVP 范围推进 |
 | 录制、产物与评测 | 王子毅 | `backend/internal/evaluation/` | 运行编号、步骤事件、录像及下载文件来源、用例的预期结果 | 可查询的时间轴、产物及回放定位信息，评测结论、失败步骤和证据 |
 
-后端入口是 `backend/cmd/api/main.go`，负责启动 Go 服务。HTTP 路由在 `backend/internal/server/router.go`，目前提供 `GET /health`。三个后端模块的 `doc.go` 都写明包职责，具体功能由对应负责人开发。
+后端入口是 `backend/cmd/api/main.go`，负责启动 Go 服务。HTTP 路由在 `backend/internal/server/router.go`，提供 `GET /health` 和按运行编号查询时间轴、产物、回放位置及评测结果的四个接口。执行模块和查询路由共享同一份 `evaluation.RunStore` 即可交接运行记录，见[运行记录接入说明](../backend/README.md#执行模块如何写入运行记录)。当前已用模拟执行验证，真实浏览器和 Agent 待联调。
 
 ## Agent 串行开发与交接
 

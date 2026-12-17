@@ -1,0 +1,216 @@
+/* 首页标题与分类 */
+.case-home
+{
+  padding: clamp(20px, 2.6vw, 40px);
+  color: #25221f;
+}
+
+.home-row
+{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.case-home h1
+{
+  font-size: clamp(28px, 3vw, 42px);
+}
+
+.case-home header p
+{
+  font-size: 17px;
+  color: #514b46;
+}
+
+.case-home a
+{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.case-home .primary-button
+{
+  font-size: 16px;
+  padding: 11px 24px;
+  border-radius: 9px;
+}
+
+.case-filters
+{
+  display: flex;
+  flex-wrap: wrap;
+  margin: 26px 0 22px;
+  gap: 12px;
+}
+
+.case-filters button,
+.case-card a
+{
+  border: 1px solid #d8cec4;
+  border-radius: 7px;
+  padding: 6px 18px;
+  background: transparent;
+  color: inherit;
+}
+
+.case-filters button:hover,
+.case-card a:hover
+{
+  background: #fff1e9;
+}
+
+.case-filters button[aria-pressed="true"]
+{
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+
+/* 卡片内的缩略图随列宽等比缩放 */
+.case-grid
+{
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+
+.case-card,
+.recent-entry
+{
+  padding: 15px;
+  background: #fffdfb;
+  border: 1px solid #ded5cc;
+  border-radius: 10px;
+}
+
+.case-preview
+{
+  width: 100%;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #f9f9f8;
+}
+
+.case-card h2
+{
+  margin: 8px 0 2px;
+}
+
+.case-card p
+{
+  color: #514b46;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.case-card a
+{
+  color: #b83f05;
+  border-color: #df895a;
+  padding: 4px 9px;
+  font-size: 13px;
+}
+
+/* 最近运行 */
+.recent-run
+{
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.recent-run h2
+{
+  font-size: 22px;
+}
+
+.recent-run .home-row a
+{
+  color: inherit;
+}
+
+.recent-entry
+{
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 12px clamp(16px, 4vw, 72px);
+  margin-top: 10px;
+  padding: 12px 20px;
+}
+
+.recent-entry strong
+{
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.recent-entry .status-badge--running
+{
+  background: #eaf6e3;
+  color: #306d15;
+}
+
+.recent-entry .status-badge--pending
+{
+  background: #eaf2ff;
+  color: #245bb0;
+}
+
+@media (max-width: 1160px)
+{
+  .case-grid
+  {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px)
+{
+  .recent-entry
+  {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .recent-entry strong
+  {
+    flex: 1 1 55%;
+  }
+}
+
+@media (max-width: 640px)
+{
+  .case-grid
+  {
+    grid-template-columns: 1fr;
+  }
+
+  .case-home header
+  {
+    flex-wrap: wrap;
+  }
+
+  .case-home header p
+  {
+    font-size: 14px;
+  }
+
+  .case-filters
+  {
+    gap: 8px;
+  }
+
+  .case-filters button
+  {
+    padding: 5px 10px;
+  }
+}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -191,8 +192,19 @@ func (d Deps) handleLive(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close()
 
+	defer conn.Close()
+	// 规则 1：第一条必须是 attached 文本帧（前端按 session_id 匹配）
+	_ = conn.WriteJSON(map[string]any{
+		"type":       "attached",
+		"session_id": s.ID,
+		"url":        "",
+		"title":      "",
+		"viewport":   map[string]int{"w": 1440, "h": 900, "dpr": 1},
+		"seq":        1,
+	})
+
+	var seq uint32 = 0
 	frames := s.SubscribeLive()
 	defer s.UnsubscribeLive(frames)
 
@@ -213,11 +225,20 @@ func (d Deps) handleLive(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-done:
 			return
-		case data := <-frames:
-			if err := conn.WriteJSON(map[string]any{
-				"type": "frame", "data": data, "w": 1440, "h": 900,
-				"ts": time.Now().UnixMilli(),
-			}); err != nil {
+		case jpg := <-frames:
+			seq++
+			flags := uint16(0)
+			if seq == 1 {
+				flags |= 1 // 第一帧必须是关键帧
+			}
+			buf := make([]byte, 16+len(jpg))
+			buf[0] = 'F' // FrameMagic
+			buf[1] = 1   // FrameVersion
+			binary.BigEndian.PutUint16(buf[2:4], flags)
+			binary.BigEndian.PutUint32(buf[4:8], seq)
+			binary.BigEndian.PutUint64(buf[8:16], uint64(time.Now().UnixMilli()))
+			copy(buf[16:], jpg)
+			if err := conn.WriteMessage(websocket.BinaryMessage, buf); err != nil {
 				return
 			}
 		case <-tk.C:

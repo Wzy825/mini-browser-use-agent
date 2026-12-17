@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"sync"
@@ -36,8 +37,8 @@ type Session struct {
 	stopOnce sync.Once
 	obsMu    sync.Mutex
 	elemByID map[string]int
-	liveMu   sync.Mutex               // ← 新增
-	liveSubs map[chan string]struct{} // ← 新增
+	liveMu   sync.Mutex // ← 新增
+	liveSubs map[chan []byte]struct{}
 }
 
 type SessionOptions struct {
@@ -141,7 +142,11 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 			_ = c.Call(ctx, pageSID, "Page.screencastFrameAck",
 				map[string]any{"sessionId": f.SessionID}, nil)
 		}()
-		s.broadcastFrame(f.Data)
+		jpg, err := base64.StdEncoding.DecodeString(f.Data)
+		if err != nil {
+			return
+		}
+		s.broadcastFrame(jpg)
 	})
 	_ = c.Call(startCtx, pageSID, "Page.startScreencast", map[string]any{
 		"format": "jpeg", "quality": 60,

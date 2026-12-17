@@ -1,0 +1,72 @@
+import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react'
+import { createRun, getRun, submitRunAction } from '../services/runs'
+
+// 兼容后端返回的错误字符串和 Mock 返回的错误对象。
+function requestError(error) {
+    const detail = error.response?.data?.error
+    return {
+        status: error.response?.status ?? 'FETCH_ERROR',
+        message: (typeof detail === 'string' ? detail : detail?.message) || error.message
+    }
+}
+
+export const runsApi = createApi({
+    reducerPath: 'runsApi',
+
+    // 继续使用已有的 Axios 和 services
+    baseQuery: fakeBaseQuery(),
+
+    // 定义具体接口
+    endpoints: (builder) => ({
+
+        // 提交表单时才触发，额外配置只交给 Mock 保存。
+        createRun: builder.mutation({
+            async queryFn({ goal, startUrl, mockSettings }) {
+                try {
+                    const data = await createRun({ goal, startUrl }, mockSettings)
+                    if (!data?.runId) {
+                        return { error: { status: 'INVALID_RESPONSE', message: '创建响应缺少任务编号' } }
+                    }
+                    return { data }
+                } catch (error) {
+                    return { error: requestError(error) }
+                }
+            }
+        }),
+
+        // 操作受理后仍以详情接口返回的任务状态为准。
+        submitRunAction: builder.mutation({
+            async queryFn({ runId, action }) {
+                try {
+                    const data = await submitRunAction(runId, action)
+                    if (data?.accepted !== true) {
+                        return { error: { status: 'NOT_ACCEPTED', message: '任务操作未获确认，请查看最新状态。' } }
+                    }
+                    return { data }
+                } catch (error) {
+                    return { error: requestError(error) }
+                }
+            }
+        }),
+
+        // 查询任务详情
+        getRun: builder.query({
+
+            // 接收任务编号
+            async queryFn(runId) {
+                try {
+                    // 调用之前封装好的查询函数
+                    const data = await getRun(runId)
+
+                    // 将查询结果交给 RTK Query 管理
+                    return { data }
+                } catch (error) {
+                    return { error: requestError(error) }
+                }
+            }
+        })
+    })
+})
+
+// 导出自动生成的 Hook
+export const { useGetRunQuery, useCreateRunMutation, useSubmitRunActionMutation } = runsApi

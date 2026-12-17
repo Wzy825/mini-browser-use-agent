@@ -1,61 +1,87 @@
-import {useEffect, useState} from 'react'
+import { useEffect, useState } from 'react'
 import BrowserPreview from '../components/BrowserPreview'
-import {Link, useParams} from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import './RunDetailPage.css'
-//当前查询的时浏览器本地保存的mock任务
-import { getRun } from '../mocks/runs'
+import { runsApi, useGetRunQuery, useSubmitRunActionMutation } from '../api/runsApi'
+import {Button, Space, Divider} from 'antd'
+import { Pause, Square, Play} from 'lucide-react'
+
+function RunToggleButton({ runId, status, stale }) {
+  const [submitAction, { isLoading, isSuccess, error }] = useSubmitRunActionMutation()
+  const [delayed, setDelayed] = useState(false)
+  const isPaused = status === 'paused'
+  const label = isPaused ? '恢复' : '暂停'
+
+  // 请求成功只表示已受理。等轮询确认状态变化后，父组件会重置按钮。
+  const waiting = isLoading || isSuccess
+  const canToggle = !stale && !waiting && (status === 'running' || isPaused)
+
+  useEffect(() => {
+    if (!isSuccess) return
+    const timer = setTimeout(() => setDelayed(true), 15000)
+    return () => clearTimeout(timer)
+  }, [isSuccess])
+
+  function handleToggle() {
+    if (!canToggle) return
+    submitAction({ runId, action: isPaused ? 'resume' : 'pause' })
+  }
+
+  return (
+    <div>
+      <Button
+        shape="round"
+        disabled={!canToggle}
+        loading={waiting}
+        onClick={handleToggle}
+        icon={isPaused
+          ? <Play size={16} fill="currentColor" />
+          : <Pause size={16} fill="currentColor" />}
+      >
+        {waiting ? `${label}中…` : label}
+      </Button>
+      {error && <p role="alert" className="inline-error">{error.message || '操作失败，请稍后重试'}</p>}
+      {delayed && <p role="status">已受理，仍在等待状态更新。可刷新页面核对。</p>}
+    </div>
+  )
+}
 
 export default function RunDetailPage() {
+  const { runId } = useParams()
 
-  const {runId} = useParams()
-  const [run, setRun] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  // 只读缓存来决定轮询间隔，这个 Hook 本身不会发请求。
+  const { currentData, error: queryError } = runsApi.endpoints.getRun.useQueryState(runId)
+  const shouldPoll = ['pending', 'running', 'paused'].includes(currentData?.status)
+    && queryError?.status !== 404
+
+  // 首次进入立即查询。任务结束后间隔变为 0，离开详情页时自动取消订阅。
+  const {
+    currentData: run,
+    isFetching,
+    error,
+  } = useGetRunQuery(runId, {
+    pollingInterval: shouldPoll ? 2000 : 0,
+    refetchOnMountOrArgChange: true,
+  })
+
   // 样例仅影响预览显示，不修改保存的任务。
   const [previewExample, setPreviewExample] = useState('current')
 
-  useEffect(() => {
-    //标记是否还允许更新页面
-    let active = true
-    //Effect本身不能写为异步函数，所以在它内部定义一个异步函数
-    async function loadRun() {
-      setLoading(true)
-      setError('')
-      setRun(null)
-
-      try {
-        //等待mock返回这个编号对应的任务
-        const data = await getRun(runId)
-        if(active) {
-          setRun(data)
-        }
-      } catch(error) {
-          if(active) {
-            setError(
-              //优先使用接口返回的错误提示
-              error.response?.data?.error?.message ?? error.message,
-            )
-          }
-        } finally {
-          if(active) {
-            setLoading(false)
-          }
-        }
-    }
-
-    loadRun()
-
-    return () => {
-      //让旧查询的结果失效，避免它回来之后覆盖新任务的数据
-      active = false
-    }
-  }, [runId])
-
-  if(loading) {
+  // 已有任务数据时，后台请求不会打断浏览器预览。
+  if (!run && isFetching) {
     return <div className="page-message" role="status">正在加载任务…</div>
   }
-  if(error) {
-    return <div className="page-message"><h1>无法加载任务</h1><p role="alert" className="inline-error">{error}</p><Link to="/">← 返回任务列表</Link></div>
+
+  if (!run || error?.status === 404) {
+    return (
+      <div className="page-message">
+        <h1>无法加载任务</h1>
+        <p role="alert" className="inline-error">
+          {error?.message ?? '未找到任务'}
+        </p>
+        <Link to="/runs">← 返回任务列表</Link>
+      </div>
+    )
   }
 
   // 默认展示任务查询结果；切换样例时只替换传给预览组件的数据。
@@ -67,8 +93,9 @@ export default function RunDetailPage() {
     previewError = null
   } else if (previewExample === 'ready') {
     previewSession = {
-      sessionId: 'session_mock_001',
+      sessionId: 'session_fake',
       status: 'ready',
+      previewUrl:'ws://127.0.0.1:8099/ws'
     }
     previewError = null
   } else if (previewExample === 'failed') {
@@ -81,13 +108,59 @@ export default function RunDetailPage() {
 
   return (
     <main className="run-detail-page">
-      <Link className="breadcrumb" to="/">← 任务 / 任务详情</Link>
+      {error && (
+        <p role="alert" className="inline-error">
+          更新失败，当前显示上次查询的结果。{error.message}
+        </p>
+      )}
+      <Link className="breadcrumb" to="/runs">← 任务 / 任务详情</Link>
       <header className="run-heading">
-        <h1>{run.goal || '浏览器任务'}</h1>
-        <span className={`status-badge status-badge--${run.status}`}>
-          {({ pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' })[run.status] || run.status}
-        </span>
-      </header>
+
+        {/* 左侧：任务标题、状态、运行时间 */}
+        <div className="run-heading-info">
+
+          <h1>Mini Browser Use Agent</h1>
+
+          <span className={`status-badge status-badge--${run.status}`}>
+            {({
+              pending: '启动中',
+              running: '运行中',
+              paused: '已暂停',
+              succeeded: '已完成',
+              failed: '失败',
+            })[run.status] || run.status}
+          </span>
+
+          {/* 垂直分割线 */}
+          <Divider orientation="vertical" />
+
+          {/* 暂时使用静态时间 */}
+          <span className="run-duration">已运行 02:37</span>
+
+        </div>
+
+        {/* 右侧：任务操作按钮 */}
+        <Space size={16}>
+
+          {/* 切换任务或状态变化时，仅重置按钮，不打断浏览器预览。 */}
+          <RunToggleButton
+            key={`${runId}:${run.status}`}
+            runId={runId}
+            status={run.status}
+            stale={Boolean(error)}
+          />
+
+          <Button
+            shape="round"
+            disabled
+            icon={<Square size={14} fill="currentColor" />}
+          >
+            停止
+          </Button>
+
+        </Space>
+
+</header>
 
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">
