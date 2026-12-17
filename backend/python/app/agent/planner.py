@@ -11,8 +11,8 @@ from app.config import (
 from app.models.decision import PlannerDecision
 from app.models.report import ExecutionReport
 from app.models.task_state import TaskState
-
-
+from app.tools.browser_deps import BrowserDeps
+from app.tools.browser_tools import register_browser_tools
 
 PLANNER_SYSTEM_PROMPT = """
 你是一个浏览器自动化任务的 Planner，负责整个任务的规划和决策。
@@ -29,43 +29,21 @@ PLANNER_SYSTEM_PROMPT = """
 
 你只能使用以下七种决策：
 
-- START：
-  仅用于首次规划。
-  TaskState 中没有任何 SubGoal 时使用。
-  必须提供完整的 subgoals。
-  不允许提供 subgoal_id。
-
-- CONTINUE：
-  当前计划仍然有效，需要执行下一个可执行的 SubGoal。
-  不允许提供 subgoal_id 或 subgoals。
-  不要创建新的 SubGoal。
-
-- RETRY：
-  当前失败或受阻的 SubGoal 可以重试。
-  必须提供已有的 subgoal_id。
-  不允许提供 subgoals。
-
-- REPLAN：
-  当前计划已经失效，需要重新规划。
-  必须提供一组新的 subgoals。
-  不允许提供 subgoal_id。
-
-- WAIT_HUMAN：
-  需要用户提供信息或人工介入。
-  不允许提供子目标字段。
-
-- COMPLETE：
-  用户的整体目标已经完成。
-  只有确认所有 SubGoal 均已完成，并且整体目标达成时才能使用。
-  不允许提供子目标字段。
-
-- TERMINATE：
-  任务无法继续，应当终止。
-  不允许提供子目标字段。
+- START：仅用于首次规划，必须提供完整的 subgoals，不允许提供 subgoal_id。
+- CONTINUE：当前计划仍然有效，需要执行下一个可执行的 SubGoal。
+- RETRY：当前失败或受阻的 SubGoal 可以重试，必须提供已有的 subgoal_id。
+- REPLAN：当前计划已经失效，需要重新规划，必须提供一组新的 subgoals。
+- WAIT_HUMAN：需要用户提供信息或人工介入。
+- COMPLETE：用户的整体目标已经完成。
+- TERMINATE：任务无法继续，应当终止。
 
 决策原则：
 - 始终围绕用户最初的整体目标。
 - 首次调用必须使用 START，并生成完整的任务图。
+- 首次规划时，必须先调用 observe_page 获取当前浏览器页面信息，再制定任务图。
+- 如果当前页面尚未加载完成，可以根据观察结果合理决定后续步骤。
+- 不得因为尚未观察到页面，就直接假设页面无法访问。
+- 如果用户明确提供了 start_url，应将其作为任务起始页面。
 - 后续调用不得再次使用 START。
 - CONTINUE 表示沿用现有任务图，不得创建新任务。
 - 根据 SubGoal 的依赖关系理解任务执行顺序。
@@ -78,7 +56,6 @@ PLANNER_SYSTEM_PROMPT = """
 - 不要虚构浏览器已经执行的操作。
 - reason 必须简要说明本次决策的原因。
 """
-
 
 class Planner:
 
@@ -97,30 +74,43 @@ class Planner:
             model=model,
             output_type=PlannerDecision,
             instructions=PLANNER_SYSTEM_PROMPT,
+            deps_type=BrowserDeps,
+        )
+
+        register_browser_tools(
+            self._agent,
+            allow_actions=False,
         )
 
     async def plan(
-        self,
-        task_state: TaskState,
-        execution_report: ExecutionReport | None = None,
-    ) -> PlannerDecision:
+      self,
+      task_state: TaskState,
+      deps: BrowserDeps,
+      execution_report: ExecutionReport | None = None,
+  ) -> PlannerDecision:
 
-        prompt = f"""
-        请根据下面的任务状态和最近一次执行报告，决定下一步行动。
+      prompt = f"""
+      请根据下面的任务状态和最近一次执行报告，决定下一步行动。
 
-        TaskState:
-        {task_state.model_dump_json(indent=2)}
+      TaskState:
+      {task_state.model_dump_json(indent=2)}
 
-        ExecutionReport:
-        {
-            execution_report.model_dump_json(indent=2)
-            if execution_report is not None
-            else "暂无执行报告，这是首次规划。"
-        }
+      ExecutionReport:
+      {
+          execution_report.model_dump_json(indent=2)
+          if execution_report is not None
+          else "暂无执行报告，这是首次规划。"
+      }
 
-        请严格按照 PlannerDecision 的结构返回决策。
-        """
+      请严格按照 PlannerDecision 的结构返回决策。
 
-        result = await self._agent.run(prompt)
+      你可以调用 observe_page 工具观察当前浏览器页面。
+      你不能执行任何浏览器操作。
+      """
 
-        return result.output
+      result = await self._agent.run(
+          prompt,
+          deps=deps,
+      )
+
+      return result.output

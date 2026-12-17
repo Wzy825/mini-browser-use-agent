@@ -10,10 +10,8 @@ from app.config import (
 )
 from app.models.report import ExecutionReport
 from app.models.subgoal import SubGoal
-from app.tools.mock_browser import (
-    MockBrowser,
-    register_mock_browser_tools,
-)
+from app.tools.browser_deps import BrowserDeps
+from app.tools.browser_tools import register_browser_tools
 
 
 EXECUTOR_SYSTEM_PROMPT = """
@@ -24,14 +22,26 @@ EXECUTOR_SYSTEM_PROMPT = """
 
 执行原则：
 
-1. 首先调用 get_page_state，观察当前页面。
+1. 首先调用 observe_page，观察当前页面。
 2. 根据页面状态选择合适的工具。
 3. 可以连续调用多个工具，直到完成当前子目标。
-4. 如果页面状态发生变化，可以再次调用 get_page_state 确认结果。
+4. 如果页面状态发生变化，可以再次调用 observe_page 确认结果。
 5. 不要虚构工具执行结果。
 6. 不要修改或重新规划整体任务。
 7. 不要执行当前 SubGoal 之外的任务。
 8. 如果无法完成任务，应说明具体原因。
+
+浏览器工具说明：
+
+- observe_page：观察当前页面，获取页面状态。
+- act_on_page：执行浏览器操作，目前支持 open 和 click。
+
+执行要求：
+
+- open 操作必须提供 url。
+- click 操作必须提供 element_id。
+- 执行操作后，应再次观察页面，验证操作结果。
+- 不要调用当前未支持的浏览器操作。
 
 ExecutionReport 状态说明：
 
@@ -68,21 +78,20 @@ class Executor:
             model=model,
             output_type=ExecutionReport,
             instructions=EXECUTOR_SYSTEM_PROMPT,
+            deps_type=BrowserDeps,
         )
 
-        # 当前使用模拟浏览器，后续替换为真实 Browser Client。
-        self._browser = MockBrowser()
-
-        # 将浏览器能力注册到 Agent。
-        register_mock_browser_tools(
+        # Executor 可以观察页面，也可以执行浏览器操作。
+        register_browser_tools(
             self._agent,
-            self._browser,
+            allow_actions=True,
         )
 
     async def execute(
         self,
         subgoal: SubGoal,
-        start_url: str
+        start_url: str,
+        deps: BrowserDeps,
     ) -> ExecutionReport:
 
         prompt = f"""
@@ -97,7 +106,10 @@ class Executor:
             请使用浏览器工具完成任务，并根据实际执行结果返回 ExecutionReport。
             """
 
-        result = await self._agent.run(prompt)
+        result = await self._agent.run(
+            prompt,
+            deps=deps,
+        )
 
         report = result.output
 
