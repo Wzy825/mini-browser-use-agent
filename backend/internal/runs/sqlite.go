@@ -73,6 +73,34 @@ func createTable(ctx context.Context, db *sql.DB) error {
 			ON DELETE CASCADE
 	);
 
+	CREATE TABLE IF NOT EXISTS run_expectations (
+		run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
+		expected_title TEXT NOT NULL
+	);
+
+	-- 先占用步号再执行浏览器动作。仅完成的动作写入 run_steps。
+	CREATE TABLE IF NOT EXISTS run_step_details (
+		run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+		step INTEGER NOT NULL,
+		element_id TEXT,
+		page_change TEXT,
+		step_error TEXT,
+		PRIMARY KEY (run_id, step)
+	);
+
+	CREATE TABLE IF NOT EXISTS run_assets (
+		id INTEGER PRIMARY KEY,
+		run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+		step INTEGER,
+		kind TEXT NOT NULL CHECK (kind IN ('screenshot','download','recording')),
+		ref TEXT NOT NULL,
+		started_at TEXT,
+		FOREIGN KEY(run_id,step) REFERENCES run_steps(run_id,step) ON DELETE CASCADE,
+		UNIQUE(run_id,step,kind,ref)
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS one_recording_per_run
+	ON run_assets(run_id) WHERE kind='recording';
+
 	CREATE TABLE IF NOT EXISTS outbox (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		message_id TEXT NOT NULL UNIQUE,

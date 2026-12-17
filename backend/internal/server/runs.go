@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -8,20 +9,45 @@ import (
 	"strconv"
 
 	"minibrowser/backend/internal/evaluation"
+	"minibrowser/backend/internal/runs"
 )
 
 type runSource interface {
 	Snapshot(runID string) (evaluation.RunSnapshot, bool)
 }
 
-func withRun(source runSource, handle func(http.ResponseWriter, *http.Request, evaluation.RunSnapshot)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		run, ok := source.Snapshot(r.PathValue("runId"))
+type runLookup func(context.Context, string) (evaluation.RunSnapshot, error)
+
+func memoryLookup(source runSource) runLookup {
+	return func(_ context.Context, id string) (evaluation.RunSnapshot, error) {
+		run, ok := source.Snapshot(id)
 		if !ok {
-			writeError(w, http.StatusNotFound, "RUN_NOT_FOUND", "运行不存在")
+			return run, runs.ErrRunNotFound
+		}
+		return run, nil
+	}
+}
+
+func withRun(source runLookup, handle func(http.ResponseWriter, *http.Request, evaluation.RunSnapshot)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		run, err := source(r.Context(), r.PathValue("runId"))
+		if err != nil {
+			writeHistoryError(w, err)
 			return
 		}
 		handle(w, r, run)
+	}
+}
+
+func writeHistoryError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, runs.ErrRunNotFound):
+		writeError(w, http.StatusNotFound, "RUN_NOT_FOUND", "运行不存在")
+	case errors.Is(err, runs.ErrExecutionResultConflict):
+		writeError(w, http.StatusConflict, "RUN_CONFLICT", "运行状态、会话或步号冲突")
+	default:
+		log.Printf("run history: %v", err)
+		writeError(w, http.StatusInternalServerError, "RUN_HISTORY_ERROR", "运行记录读写失败")
 	}
 }
 
@@ -65,11 +91,18 @@ func replay(w http.ResponseWriter, r *http.Request, run evaluation.RunSnapshot) 
 }
 
 func evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot) {
+	if run.Status == "succeeded" && run.Actual == "" && len(run.Steps) == 0 {
+		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "没有可核对的页面标题")
+		return
+	}
 	verdict, err := evaluation.JudgeTitle(run.TitleCase, run.Steps)
 	if err != nil {
 		log.Printf("judge title: %v", err)
 		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "当前运行暂不能评测")
 		return
+	}
+	if verdict.Status == "failed" && verdict.FailedStep == 0 && run.Failure != "" {
+		verdict.Reason = run.Failure
 	}
 	writeJSON(w, http.StatusOK, verdict)
 }

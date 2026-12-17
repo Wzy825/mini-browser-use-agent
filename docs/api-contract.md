@@ -24,6 +24,8 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 ### 查询任务详情
 
+标题评测用例可在创建时增加可选字段 `expectedTitle`。运行创建后通过 `GET /api/runs/{runId}/timeline` 查询步骤。任务终态后通过 `GET /api/runs/{runId}/evaluation` 查询标题判定，未指定预期标题时返回 409。步骤错误可从详情的 `steps[].error` 或时间轴的 `steps[].error` 读取，包含 `code`、`message` 和 `retryable`。具体调用和复测见[后端接入说明](../backend/README.md#执行模块如何写入运行记录)。
+
 `GET /runs/{runId}`，由罗权负责。查到任务返回 HTTP 200，找不到返回 HTTP 404 与 `RUN_NOT_FOUND`。请求失败由 HTTP 状态表示，任务执行失败由响应体里的任务状态表示。
 
 | 情形 | 响应要点 | 页面表现 |
@@ -97,7 +99,7 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 ## 5. Agent → 步骤记录、产物与评测
 
-**步骤登记**由罗权和王子毅定调用形式。Agent 将浏览器动作回执转换为共同事件，每次动作成功或失败后登记，建议用运行编号和步号识别同一步。提交重试时避免产生重复事件。统一事件样例：
+**步骤登记**由 Go 服务在浏览器动作返回后自动完成。Agent 使用已创建的运行编号调用会话动作接口，按运行编号和步号去重。重复步号、跨会话或终态后再次执行返回 409，避免重复点击。以下是统一事件样例。
 
 ```json
 {

@@ -23,7 +23,7 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 ## 运行详情查询接口
 
-默认服务的 `/runs` 使用 SQLite，四个评测查询使用独立的内存存储。任务创建后，执行模块仍需登记评测记录。当前启动入口尚未将真实 Agent 事件写入该存储。
+默认服务把同一个 SQLite 仓库传给任务服务和 `server.Deps.History`。任务创建后即可查询时间轴。通过本服务的会话和动作接口执行时，浏览器回执自动进入任务详情与评测查询。独立 Python Worker 目前仍使用 MockBrowser，需由执行侧接入真实浏览器接口才会产生这些回执。
 
 要使用模拟记录，在 `backend` 目录执行 `go run ./cmd/api -demo`，确保监听端口空闲。该模式跳过 SQLite、RabbitMQ 和浏览器初始化，只提供健康检查和四个只读查询，包含同一会话 `session_001` 的两次运行。文件和录像仅提供模拟元数据，没有下载或播放服务。当前仅供本地联调，尚未接入用户鉴权。
 
@@ -72,12 +72,35 @@ Invoke-RestMethod "$run/evaluation"
 | 409 | `EVALUATION_UNAVAILABLE` | 当前状态或预期值尚不满足评测条件 |
 | 500 | `INVALID_REPLAY_DATA` | 录像或步骤时间缺失，或步骤早于录像开始 |
 | 500 | `ENCODING_FAILED` | 响应无法编码为 JSON |
+| 500 | `RUN_HISTORY_ERROR` | 运行记录读写失败 |
 
 四个查询同时支持 HEAD。使用 POST 等不支持的方法时，Gin 返回 HTTP 405。默认服务返回 JSON 错误对象，演示模式返回纯文本。
 
 ## 执行模块如何写入运行记录
 
-在同一个 Go 进程里创建一次 `store := &evaluation.RunStore{}`，把该指针传给执行模块，并在现有 `server.NewRouter(server.Deps{...})` 的依赖中加上 `Evaluations: store`，保留 `Runs` 和 `Sessions`。仅测试评测功能时可用 `server.NewRouterWithRuns(store)`。四个 GET 接口在每次请求时读取该运行的最新快照，无需重启。不要为每次任务重新创建存储。
+1. `POST /runs` 接收 `goal` 和 `startUrl`。标题用例另传 `expectedTitle`，仅写入本地评测表，不发给模型。普通任务省略该字段，仍可查询时间轴，标题评测返回 409。
+2. 在 `POST /api/v1/sessions` 中携带任务的 `run_id`。复用会话时，新任务第一次调用 `POST /api/v1/sessions/{id}/act` 会绑定该会话。一个运行只能绑定一个会话。独立建会话可省略运行编号。
+3. 每次 `/act` 使用已创建的 `run_id` 和新的正整数 `step_no`。当前支持 open、click。执行前先占用步号，重复步号、跨会话或已结束的运行返回 409 `RUN_CONFLICT`，未知运行返回 404。客户端断开后服务仍尝试保存回执。遇到写入错误先核对页面及时间轴，未确认动作结果前避免重复点击。
+4. Worker 先发送 running，待动作回执全部返回再发送 completed 或 failed。评测使用最后一次成功动作观察到的标题。失败步的错误码、消息和重试标记随时间轴保存。任务错误消息与末步一致时，详情使用该步的具体错误码。
+5. 动作回执可带 screenshot 或 download 类型的 `artifacts`。文件提供方也可以调用 `repo.RegisterStepArtifact(ctx, runID, sessionID, step, kind, ref)` 补登记，录像完成后调用 `repo.RegisterRecording(ctx, runID, sessionID, recording)`。引用限无凭据、无查询串和片段的 HTTP(S) 地址或站内绝对路径。文件提供方负责保证可读取，评测服务仅保存引用，不代取、不合成录像。产物查询通过 `source_ref` 返回地址。
+
+首次启动自动新增 `run_expectations`、`run_step_details`、`run_assets`，保留已有任务和步骤。升级前可在停服后备份 SQLite 文件。回退旧版本时保留新增表即可，旧代码不会读它们。
+
+### 验证与批量评测
+
+在 `backend` 下运行 `go test -count=1 -v ./internal/server -run '^TestExecutionHistory$'`。在 PowerShell 设置 `$env:MBA_TEST_CHROME='1'` 后重跑，会额外启动独立无头浏览器和本机测试页。测试直接向 Go 服务传入 Worker 状态，不依赖 RabbitMQ、模型密钥或已有数据库。
+
+真实任务执行环境就绪后，可将以下数组保存为 `cases.json`，把占位网址替换为受控测试页。
+
+```json
+[{"goal":"点击查看详情并读取标题","startUrl":"https://example.test/demo","expectedTitle":"销售概览"}]
+```
+
+运行 `go run ./cmd/evaluate -api http://127.0.0.1:8080 -timeout 2m cases.json` 会依次创建任务，按运行编号轮询并输出 JSON 汇总。每条任务都可能触发模型调用。超时只停止等待，不取消已创建的任务。编译后的程序退出码 0 表示全通过，1 表示有判定未通过，2 表示参数、接口或等待错误。
+
+### 独立内存测试
+
+仅测试内存评测功能时可用 `server.NewRouterWithRuns(store)`。下列调用适用于同一份 `evaluation.RunStore`，无需在 SQLite 模式下重复调用。
 
 | 调用 | 交接要求 |
 | --- | --- |
