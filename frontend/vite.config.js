@@ -8,6 +8,12 @@ export default defineConfig({
   //开发服务器配置
   server: {
     proxy: {
+      // 浏览器接口本身带 /api，保留路径并让 Go 用自己的 Host 生成预览地址。
+      '/api/v1/sessions': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+        ws: true,
+      },
       //所有以/api/开头的请求转发给go后端
       '/api/':{
         target: 'http://127.0.0.1:8080',
