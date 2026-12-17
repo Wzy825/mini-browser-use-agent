@@ -19,7 +19,8 @@ type Deps struct {
 	// Agent 执行路由
 	Runs *runs.RunHandler
 
-	// 与执行模块共享的运行详情，独立于任务的 SQLite 仓库。
+	// 正式服务与任务模块共用 SQLite。独立演示和内存测试使用 Evaluations。
+	History     *runs.SQLiteRunRepository
 	Evaluations *evaluation.RunStore
 
 	// GET /api/v1/sessions/{id}/tabs
@@ -40,6 +41,10 @@ type Deps struct {
 
 // newRouter 只注册正式服务和只读演示共用的查询接口。
 func newRouter(source runSource) *gin.Engine {
+	return routerWithLookup(memoryLookup(source))
+}
+
+func routerWithLookup(source runLookup) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode) // 等 main.go 统一设置后，这行可删
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
@@ -67,10 +72,16 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	if len(deps) > 0 {
 		d = deps[0]
 	}
-	if d.Evaluations == nil {
-		d.Evaluations = &evaluation.RunStore{}
+	var lookup runLookup
+	if d.History != nil {
+		lookup = d.History.EvaluationSnapshot
+	} else {
+		if d.Evaluations == nil {
+			d.Evaluations = &evaluation.RunStore{}
+		}
+		lookup = memoryLookup(d.Evaluations)
 	}
-	r := newRouter(d.Evaluations)
+	r := routerWithLookup(lookup)
 
 	// Agent 执行路由
 	if d.Runs != nil {

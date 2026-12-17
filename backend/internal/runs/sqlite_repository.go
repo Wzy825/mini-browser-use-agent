@@ -105,6 +105,13 @@ func (r *SQLiteRunRepository) CreateWithOutbox(
 		return fmt.Errorf("insert run %w", err)
 	}
 
+	if run.ExpectedTitle != "" {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO run_expectations(run_id,expected_title) VALUES (?,?)",
+			run.RunID, run.ExpectedTitle); err != nil {
+			return fmt.Errorf("insert expectation: %w", err)
+		}
+	}
+
 	const outboxQuery = `
 		INSERT INTO outbox (
 			message_id,
@@ -164,7 +171,8 @@ func (r *SQLiteRunRepository) GetByID(
 			preview_url,
 			result,
 			error,
-			created_at
+			created_at,
+			COALESCE((SELECT expected_title FROM run_expectations WHERE run_id = runs.run_id), '')
 		FROM runs
 		WHERE run_id = ?
 	`
@@ -178,7 +186,12 @@ func (r *SQLiteRunRepository) GetByID(
 	var resultJSON sql.NullString
 	var errorJSON sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, runID).Scan(
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, query, runID).Scan(
 		&run.RunID,
 		&run.Goal,
 		&run.StartURL,
@@ -189,6 +202,7 @@ func (r *SQLiteRunRepository) GetByID(
 		&resultJSON,
 		&errorJSON,
 		&createdAt,
+		&run.ExpectedTitle,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -254,13 +268,13 @@ func (r *SQLiteRunRepository) GetByID(
             occurred_at,
             action,
             status,
-            summary
-        FROM run_steps
+            summary, COALESCE(element_id,''), COALESCE(page_change,''), step_error
+        FROM run_steps LEFT JOIN run_step_details USING(run_id, step)
         WHERE run_id = ?
         ORDER BY step ASC
     `
 
-	rows, err := r.db.QueryContext(ctx, stepsQuery, runID)
+	rows, err := tx.QueryContext(ctx, stepsQuery, runID)
 	if err != nil {
 		return nil, fmt.Errorf("get run steps: %w", err)
 	}
@@ -269,7 +283,7 @@ func (r *SQLiteRunRepository) GetByID(
 	for rows.Next() {
 		var step Step
 		var occurredAt string
-		var summary sql.NullString
+		var summary, stepError sql.NullString
 
 		err := rows.Scan(
 			&step.Step,
@@ -277,6 +291,7 @@ func (r *SQLiteRunRepository) GetByID(
 			&step.Action,
 			&step.Status,
 			&summary,
+			&step.ElementID, &step.Change, &stepError,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan run step: %w", err)
@@ -294,6 +309,11 @@ func (r *SQLiteRunRepository) GetByID(
 			step.Summary = summary.String
 		}
 
+		if stepError.Valid {
+			if err := json.Unmarshal([]byte(stepError.String), &step.Error); err != nil {
+				return nil, fmt.Errorf("decode step error: %w", err)
+			}
+		}
 		run.Steps = append(run.Steps, step)
 	}
 
@@ -301,6 +321,16 @@ func (r *SQLiteRunRepository) GetByID(
 		return nil, fmt.Errorf("iterate run steps: %w", err)
 	}
 
+	// Worker 的 error 是字符串。仅在末步错误确实匹配时补充业务码。
+	if run.Status == RunStatusFailed && len(run.Steps) > 0 {
+		last := run.Steps[len(run.Steps)-1].Error
+		if last != nil && (run.Error == nil || run.Error.Message == last.Message) {
+			run.Error = &RunError{Code: last.Code, Message: last.Message}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return &run, nil
 }
 
@@ -315,7 +345,7 @@ func (r *SQLiteRunRepository) UpdateSession(
             session_id = ?,
             session_status = ?,
             preview_url = ?
-        WHERE run_id = ?
+        WHERE run_id = ? AND (session_id IS NULL OR session_id = ?)
     `
 
 	result, err := r.db.ExecContext(
@@ -325,6 +355,7 @@ func (r *SQLiteRunRepository) UpdateSession(
 		session.Status,
 		session.PreviewURL,
 		runID,
+		session.SessionID,
 	)
 	if err != nil {
 		return fmt.Errorf("update run session: %w", err)
@@ -336,7 +367,7 @@ func (r *SQLiteRunRepository) UpdateSession(
 	}
 
 	if rowsAffected == 0 {
-		return ErrRunNotFound
+		return runWriteConflict(ctx, r.db, runID)
 	}
 
 	return nil

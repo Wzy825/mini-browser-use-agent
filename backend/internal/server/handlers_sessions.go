@@ -3,10 +3,10 @@ package server
 import (
 	"encoding/binary"
 	"encoding/json"
+	"math"
 	"net/http"
 	"time"
 
-	// ← 新增
 	"minibrowser/backend/internal/browser"
 
 	"github.com/gorilla/websocket"
@@ -28,6 +28,12 @@ func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req = req.Normalized()
+	if d.History != nil && req.RunID != "" {
+		if err := d.checkSessionRun(r.Context(), req.RunID); err != nil {
+			writeHistoryError(w, err)
+			return
+		}
+	}
 
 	s, err := d.Sessions.Create(r.Context(), req.ClientRequestID, browser.SessionOptions{
 		StartURL: req.StartURL,
@@ -38,6 +44,12 @@ func (d Deps) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if d.History != nil && req.RunID != "" {
+		if err := d.bindSession(r.Context(), req.RunID, s, 0); err != nil {
+			writeHistoryError(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusAccepted, browser.CreateSessionResp{
 		SessionID:   s.ID,
 		Status:      s.State(), // 仍是 running，等罗权确认后再议
@@ -155,13 +167,27 @@ func (d Deps) handleAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if d.History != nil {
+		if req.StepNo > math.MaxInt32 || (req.Action.Type != browser.ActionOpen && req.Action.Type != browser.ActionClick) {
+			writeCode(w, browser.ErrInvalidInput, "步号超出范围或动作暂不支持")
+			return
+		}
+		if err := d.bindSession(r.Context(), req.RunID, s, req.StepNo); err != nil {
+			writeHistoryError(w, err)
+			return
+		}
+	}
 	resp, err := s.Act(r.Context(), req)
 	if err != nil {
 		writeCodeError(w, err)
 		return
 	}
-	// 回执本身也要过契约校验：拼错了宁可 500，也别把错回执发给上层
-	if err := resp.Validate(); err != nil {
+	if d.History != nil {
+		if err := d.recordAction(r.Context(), id, req, resp, time.Now().UTC()); err != nil {
+			writeHistoryError(w, err)
+			return
+		}
+	} else if err := resp.Validate(); err != nil {
 		writeCodeError(w, err)
 		return
 	}

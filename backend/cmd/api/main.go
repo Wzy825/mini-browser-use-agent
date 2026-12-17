@@ -99,6 +99,7 @@ func main() {
 
 	// 9. 创建 Router，同时注入 Browser 和 Agent 依赖
 	router := server.NewRouter(server.Deps{
+		History:  repo,
 		Sessions: mgr,
 		Runs:     runHandler,
 	})

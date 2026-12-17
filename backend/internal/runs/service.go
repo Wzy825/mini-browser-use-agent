@@ -70,6 +70,7 @@ func (s *RunService) CreateRun(
 
 	// 3. 初始化 Run
 	run := &Run{
+		ExpectedTitle: strings.TrimSpace(req.ExpectedTitle),
 		RunID:     runID,
 		Goal:      req.Goal,
 		StartURL:  req.StartURL,

@@ -26,6 +26,7 @@ type runRecord struct {
 // RunSnapshot 是同一时刻的运行副本，步骤按步号升序排列。
 type RunSnapshot struct {
 	TitleCase
+	Failure   string
 	Steps     []StepEvent
 	Artifacts []Artifact
 	Recording Recording

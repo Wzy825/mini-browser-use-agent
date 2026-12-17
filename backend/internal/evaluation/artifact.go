@@ -22,7 +22,8 @@ type ArtifactInput struct {
 }
 
 type Artifact struct {
-	ID string `json:"artifact_id"`
+	ID        string `json:"artifact_id"`
+	SourceRef string `json:"source_ref,omitempty"`
 	ArtifactInput
 }
 
