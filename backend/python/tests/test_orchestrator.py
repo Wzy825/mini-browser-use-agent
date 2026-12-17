@@ -19,6 +19,7 @@ from app.models.task_state import (
     TaskState,
     TaskStatus,
 )
+from app.tools.browser_deps import BrowserDeps
 
 
 # ---------- 测试辅助对象 ----------
@@ -53,9 +54,16 @@ class FakePlanner:
     def __init__(self):
         self.decisions = []
         self.received_reports = []
+        self.received_deps = []
 
-    async def plan(self, task_state, execution_report=None):
+    async def plan(
+        self,
+        task_state,
+        execution_report=None,
+        deps=None,
+    ):
         self.received_reports.append(execution_report)
+        self.received_deps.append(deps)
 
         if not self.decisions:
             raise AssertionError("No more fake decisions")
@@ -67,14 +75,51 @@ class FakeExecutor:
     def __init__(self):
         self.reports = []
         self.executed_subgoals = []
+        self.received_start_urls = []
+        self.received_deps = []
 
-    async def execute(self, subgoal):
+    async def execute(
+        self,
+        subgoal,
+        start_url=None,
+        deps=None,
+    ):
         self.executed_subgoals.append(subgoal.subgoal_id)
+        self.received_start_urls.append(start_url)
+        self.received_deps.append(deps)
 
         if not self.reports:
-            raise AssertionError("No more fake reports")
+            raise AssertionError("No more fake execution reports")
 
         return self.reports.pop(0)
+
+
+class FakeBrowserToolsClient:
+    instances = []
+
+    def __init__(self, base_url):
+        self.base_url = base_url
+        self.created_payloads = []
+        self.stopped_sessions = []
+        self.closed = False
+
+        self.__class__.instances.append(self)
+
+    async def create_session(self, payload):
+        self.created_payloads.append(payload)
+
+        return {
+            "session_id": "fake-session-001",
+            "status": "running",
+            "poll_after_ms": 100,
+        }
+
+    async def stop_session(self, session_id):
+        self.stopped_sessions.append(session_id)
+        return {"status": "stopped"}
+
+    async def close(self):
+        self.closed = True
 
 
 @pytest.fixture
@@ -89,6 +134,13 @@ def orchestrator(monkeypatch):
         "Executor",
         FakeExecutor,
     )
+    monkeypatch.setattr(
+        orchestrator_module,
+        "BrowserToolsClient",
+        FakeBrowserToolsClient,
+    )
+
+    FakeBrowserToolsClient.instances.clear()
 
     return orchestrator_module.Orchestrator()
 
@@ -98,6 +150,7 @@ def task_state():
     return TaskState(
         run_id="test-run",
         goal="测试浏览器自动化任务",
+        start_url="https://example.com",
     )
 
 
@@ -246,7 +299,6 @@ async def test_replan_rejects_invalid_graph(
 
     assert result["accepted"] is False
 
-    # 原有已完成任务仍然保留
     assert len(task_state.subgoals) == 1
     assert task_state.subgoals[0].subgoal_id == "A"
 
@@ -467,15 +519,29 @@ async def test_dispatch_executor_updates_state(
     )
     orchestrator._executor.reports = [expected_report]
 
+    deps = BrowserDeps(
+        client=FakeBrowserToolsClient(
+            base_url="http://127.0.0.1:8080"
+        ),
+        run_id=task_state.run_id,
+        session_id="fake-session-001",
+    )
+
     report = await orchestrator._dispatch_executor(
         subgoal,
         task_state,
+        deps,
     )
 
     assert report == expected_report
     assert subgoal.status == SubGoalStatus.RUNNING
     assert task_state.current_subgoal_id == "A"
+
     assert orchestrator._executor.executed_subgoals == ["A"]
+    assert orchestrator._executor.received_start_urls == [
+        "https://example.com"
+    ]
+    assert orchestrator._executor.received_deps == [deps]
 
 
 # ---------- ExecutionReport 处理 ----------
@@ -640,6 +706,7 @@ async def test_run_complete_workflow(orchestrator):
     result = await orchestrator.run(
         run_id="integration-test",
         goal="完成一个简单任务",
+        start_url="https://example.com",
     )
 
     assert result["status"] == "completed"
@@ -650,6 +717,9 @@ async def test_run_complete_workflow(orchestrator):
     assert state.subgoals[0].status == SubGoalStatus.COMPLETED
 
     assert orchestrator._executor.executed_subgoals == ["A"]
+    assert orchestrator._executor.received_start_urls == [
+        "https://example.com"
+    ]
 
     # 第一次规划没有执行报告，第二次规划收到上一次报告
     assert orchestrator._planner.received_reports[0] is None
@@ -657,3 +727,30 @@ async def test_run_complete_workflow(orchestrator):
         orchestrator._planner.received_reports[1].status
         == ExecutionStatus.COMPLETED
     )
+
+    # Planner 和 Executor 使用同一个 BrowserDeps
+    planner_deps = orchestrator._planner.received_deps
+    executor_deps = orchestrator._executor.received_deps
+
+    assert len(planner_deps) == 2
+    assert len(executor_deps) == 1
+
+    assert planner_deps[0] is planner_deps[1]
+    assert planner_deps[0] is executor_deps[0]
+
+    # 验证 Session 创建参数
+    client = FakeBrowserToolsClient.instances[-1]
+
+    assert len(client.created_payloads) == 1
+
+    payload = client.created_payloads[0]
+
+    assert payload["client_request_id"] == "integration-test"
+    assert payload["run_id"] == "integration-test"
+    assert payload["project_id"] == "agent-project"
+    assert payload["timeout_minutes"] == 30
+    assert payload["start_url"] == "https://example.com"
+
+    # 验证 Run 结束后释放资源
+    assert client.stopped_sessions == ["fake-session-001"]
+    assert client.closed is True

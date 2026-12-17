@@ -40,3 +40,18 @@ RABBITMQ_RESULT_ROUTING_KEY = "agent.result"
 
 # RABBITMQ_STARTED_QUEUE = "agent.started"
 # RABBITMQ_STARTED_ROUTING_KEY = "agent.started"
+
+# Browser Tools 配置
+BROWSER_TOOLS_BASE_URL = os.getenv(
+    "BROWSER_TOOLS_BASE_URL",
+    "http://127.0.0.1:8080",
+)
+
+BROWSER_PROJECT_ID = os.getenv(
+    "BROWSER_PROJECT_ID",
+    "agent-project",
+)
+
+BROWSER_SESSION_TIMEOUT_MINUTES = int(
+    os.getenv("BROWSER_SESSION_TIMEOUT_MINUTES", "30")
+)
