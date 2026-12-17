@@ -94,6 +94,9 @@ class Executor:
         deps: BrowserDeps,
     ) -> ExecutionReport:
 
+        # 防止读取到 Planner 或上一个子目标留下的旧页面数据。
+        deps.latest_observation = None
+
         prompt = f"""
             请执行以下子目标。
 
@@ -104,7 +107,7 @@ class Executor:
             {subgoal.model_dump_json(indent=2)}
 
             请使用浏览器工具完成任务，并根据实际执行结果返回 ExecutionReport。
-            """
+        """
 
         result = await self._agent.run(
             prompt,
@@ -113,11 +116,28 @@ class Executor:
 
         report = result.output
 
-        # 防止模型返回其他子目标的报告。
         if report.subgoal_id != subgoal.subgoal_id:
             raise ValueError(
                 "ExecutionReport subgoal_id does not match "
                 "the requested SubGoal"
             )
+
+        # 从真实浏览器 Observe 响应中提取页面信息。
+        observation = deps.latest_observation
+
+        if observation is not None:
+            report_result = dict(report.result or {})
+
+            page_result = {}
+
+            if observation.get("title") is not None:
+                page_result["title"] = observation["title"]
+
+            if observation.get("url") is not None:
+                page_result["url"] = observation["url"]
+
+            if page_result:
+                report_result["page"] = page_result
+                report.result = report_result
 
         return report

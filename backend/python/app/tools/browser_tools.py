@@ -1,4 +1,3 @@
-
 from typing import Literal
 
 from pydantic_ai import Agent, RunContext
@@ -24,6 +23,9 @@ async def observe_page(
             "include_frames": False,
         },
     )
+
+    # 保存真实页面响应，供 Executor 提取最终结果。
+    deps.latest_observation = result
 
     return result
 
