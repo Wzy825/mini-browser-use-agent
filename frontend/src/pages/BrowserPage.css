@@ -1,0 +1,183 @@
+/* 会话列表与详情并排，窄屏时详情移到表格下方。 */
+.browser-manager
+{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 24%);
+  align-items: start;
+  gap: 18px;
+  padding: 28px;
+}
+
+.session-list
+{
+  min-width: 0;
+}
+
+.session-list header,
+.session-tools,
+.session-actions,
+.session-name,
+.session-filters
+{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.session-list h1
+{
+  margin: 0 auto 0 0;
+  font-size: 26px;
+}
+
+.session-tools
+{
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin: 24px 0;
+}
+
+.session-tools .ant-input-affix-wrapper
+{
+  width: 230px;
+}
+
+/* 筛选栏只保留状态圆点，表格继续使用全局标签。 */
+.session-filters
+{
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fffdfa;
+}
+
+.session-filters button
+{
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+}
+
+.session-filters button[aria-pressed="true"],
+.session-filters button:hover
+{
+  background: #fcece1;
+  color: var(--accent);
+}
+
+.session-filters .status-badge
+{
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+
+.session-list .ant-table-wrapper,
+.session-details
+{
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fffdfa;
+  overflow: hidden;
+}
+
+.session-list .ant-table-thead th
+{
+  background: #f0ebe5;
+}
+
+.session-list .ant-table-row
+{
+  cursor: pointer;
+}
+
+.session-list .session-selected > td
+{
+  background: #fdf1e8;
+}
+
+.session-selected > td:first-child
+{
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.session-name
+{
+  padding: 12px 4px;
+}
+
+.session-name svg
+{
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.session-name div
+{
+  min-width: 0;
+}
+
+.session-name strong,
+.session-name small
+{
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-name small,
+.session-details dt
+{
+  color: var(--muted);
+}
+
+.session-details
+{
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+
+.session-details h2
+{
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.session-details h3
+{
+  margin: 8px 0 20px;
+  font-size: 20px;
+}
+
+.session-details dl
+{
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px;
+  padding: 18px 0;
+  border-block: 1px solid var(--border);
+}
+
+.session-details dd
+{
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1140px)
+{
+  .browser-manager
+  {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+}

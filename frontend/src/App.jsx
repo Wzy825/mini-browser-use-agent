@@ -2,6 +2,8 @@ import { Link, NavLink, Routes, Route } from 'react-router-dom'
 import HomePage from './pages/HomePage'
 import CreateRunPage from './pages/CreateRunPage'
 import RunDetailPage from './pages/RunDetailPage'
+import { lazy, Suspense } from 'react'
+const BrowserPage = lazy(() => import('./pages/BrowserPage'))
 import {List, House, PanelTop, Workflow, UserRound, ChartColumn, CircleUserRound, ChevronDown} from 'lucide-react'
 
 export default function App() {
@@ -39,11 +41,10 @@ export default function App() {
             <List size={20} strokeWidth={1.8}/>
             <span>任务</span>
           </NavLink>
-          <span className="nav-item unavailable">
+          <NavLink className="nav-item" to="/browsers">
             <PanelTop size={20} strokeWidth={1.8}/>
             <span>浏览器</span>
-            <small>待开发</small>
-          </span>
+          </NavLink>
           <span className="nav-item unavailable">
             <Workflow size={20} strokeWidth={1.8}/>
             <span>工作流</span>
@@ -62,6 +63,11 @@ export default function App() {
         </nav>
         <div className="app-content">
           <Routes>
+            <Route path="/browsers" element={
+              <Suspense fallback={<div role="status">正在加载浏览器…</div>}>
+                <BrowserPage />
+              </Suspense>
+            } />
             <Route path="/" element={<HomePage />} />
             <Route path="/runs" element={<CreateRunPage />} />
             <Route path="/runs/:runId" element={<RunDetailPage />} />

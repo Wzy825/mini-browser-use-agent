@@ -125,7 +125,7 @@ function PreviewStream({ previewUrl, sessionId, onRetry }) {
   )
 }
 
-export default function BrowserPreview({ session, error }) {
+export default function BrowserPreview({ session, error, address }) {
   const [attempt, setAttempt] = useState(0)
   const isFailed = Boolean(error) || session?.status === 'failed'
   const isReady = !isFailed && session?.status === 'ready'
@@ -146,10 +146,15 @@ export default function BrowserPreview({ session, error }) {
     <section className="browser-preview">
       <header className="browser-preview__header">
         <h2>浏览器预览</h2>
-        <span className="preview-label">模拟预览</span>
+        <span className="preview-label">{sessionId === 'session_fake' ? '模拟预览' : '会话预览'}</span>
       </header>
 
-      <div className="browser-address"><span aria-hidden="true">←　→　↻</span><span className="browser-address__field">{isReady ? 'https://example.test/demo' : '等待浏览器会话…'}</span></div>
+      {address && (
+        <div className="browser-address">
+          <span>起始地址</span>
+          <span className="browser-address__field">{address}</span>
+        </div>
+      )}
 
 
       {/*会话就绪且存在预览地址时展示画面 */}

@@ -164,7 +164,8 @@ export default function RunDetailPage() {
 
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">
-        <BrowserPreview session={previewSession} error={previewError} />
+        <BrowserPreview session={previewSession} error={previewError}
+          address={previewExample === 'current' ? run.startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
           <section className="run-information-section">
             <p className="section-eyebrow">任务</p>
