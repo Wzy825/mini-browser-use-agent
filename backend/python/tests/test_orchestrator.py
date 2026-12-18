@@ -61,6 +61,7 @@ class FakePlanner:
         task_state,
         execution_report=None,
         deps=None,
+        rejection_reason=None,
     ):
         self.received_reports.append(execution_report)
         self.received_deps.append(deps)

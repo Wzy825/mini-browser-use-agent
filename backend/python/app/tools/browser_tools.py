@@ -1,3 +1,4 @@
+
 from typing import Literal
 
 from pydantic_ai import Agent, RunContext
@@ -69,6 +70,20 @@ async def act_on_page(
             "step_no": step_no,
             "action": action,
         },
+    )
+
+    # 动作返回新观察结果时，更新缓存。
+    # 没有新观察结果时，清除旧缓存，避免旧页面覆盖新页面。
+    observed = (
+        result.get("observed")
+        if isinstance(result, dict)
+        else None
+    )
+
+    deps.latest_observation = (
+        observed
+        if isinstance(observed, dict)
+        else None
     )
 
     return result
