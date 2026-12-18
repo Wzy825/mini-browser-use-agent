@@ -98,6 +98,8 @@ Invoke-RestMethod "$run/evaluation"
 
 运行 `go run ./cmd/evaluate -api http://127.0.0.1:8080 -timeout 2m cases.json` 会依次创建任务，按运行编号轮询并输出 JSON 汇总。每条任务都可能触发模型调用。超时只停止等待，不取消已创建的任务。编译后的程序退出码 0 表示全通过，1 表示有判定未通过，2 表示参数、接口或等待错误。
 
+用例判定未通过时继续执行下一条。等待超时或接口出错时停止提交后续用例，错误写入标准错误流。若已有判定，标准输出保留这些结果，并在 JSON 中增加 `Partial: true` 和计划用例数 `Total`。通过率 `PassRate` 按 `Passed / len(Results)` 计算。例如计划 4 条，前两条一条通过、一条未通过，第 3 条超时，则报告包含 2 条结果，通过率为 0.5。没有任何判定时不输出报告，完整报告格式不变。
+
 ### 独立内存测试
 
 仅测试内存评测功能时可用 `server.NewRouterWithRuns(store)`。下列调用适用于同一份 `evaluation.RunStore`，无需在 SQLite 模式下重复调用。
