@@ -8,6 +8,11 @@ export default defineConfig({
   //开发服务器配置
   server: {
     proxy: {
+      // 测评接口保留 /api，普通任务详情仍由下方的通用规则移除前缀。
+      '^/api/runs/[^/]+/(timeline|artifacts|replay|evaluation)([?]|$)': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+      },
       // 浏览器接口本身带 /api，保留路径并让 Go 用自己的 Host 生成预览地址。
       '/api/v1/sessions': {
         target: 'http://127.0.0.1:8080',
