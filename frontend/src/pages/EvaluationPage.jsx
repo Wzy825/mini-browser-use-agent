@@ -99,10 +99,10 @@ export default function EvaluationPage() {
   return (
     <main className="evaluation-page">
       <h1>测评中心</h1>
-      <Input.Search key={runId} defaultValue={runId} allowClear enterButton="查询"
+      <Input.Search key={`search-${runId}`} defaultValue={runId} allowClear enterButton="查询"
         aria-label="运行编号" placeholder="输入运行编号 runId"
         onSearch={value => setParams(value.trim() ? { runId: value.trim() } : {})} />
-      {runId ? <Report key={runId} runId={runId} /> : <Empty description="输入运行编号查询测评记录" />}
+      {runId ? <Report key={`report-${runId}`} runId={runId} /> : <Empty description="输入运行编号查询测评记录" />}
     </main>
   )
 }
