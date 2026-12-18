@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +18,9 @@ class BrowserDeps:
     session_id: str
 
     step_no: int = field(default=0)
+
+    # 保存最近一次真实 Observe 响应。
+    latest_observation: dict[str, Any] | None = None
 
     def next_step_no(self) -> int:
         """获取当前 Run 的下一个操作序号。"""

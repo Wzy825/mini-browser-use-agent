@@ -1,3 +1,4 @@
+
 import logging
 
 from app.config import (
@@ -12,8 +13,6 @@ from app.tools.browser_tools_client import (
 )
 from app.tools.browser_deps import BrowserDeps
 
-
-logger = logging.getLogger(__name__)
 from app.agent.planner import Planner
 from app.agent.executor import Executor
 
@@ -30,12 +29,16 @@ from app.models.subgoal import (
     SubGoalStatus,
 )
 from app.models.task_state import (
+    SubGoalOutput,
     TaskState,
     TaskStatus,
 )
 from app.services.task_graph_validator import (
     TaskGraphValidator,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class Orchestrator:
@@ -48,7 +51,6 @@ class Orchestrator:
         # 暂时使用内存保存任务状态
         self._task_states: dict[str, TaskState] = {}
 
-    
     async def run(
         self,
         run_id: str,
@@ -105,8 +107,9 @@ class Orchestrator:
             await self._save_task_state(task_state)
 
             report = None
+            rejection_reason = None
 
-            # 5. 执行原有 Agent 调度循环
+            # 5. 执行 Agent 调度循环
             for _ in range(max_rounds):
 
                 # Planner 观察页面并作出决策
@@ -114,7 +117,10 @@ class Orchestrator:
                     task_state=task_state,
                     report=report,
                     deps=deps,
+                    rejection_reason=rejection_reason,
                 )
+
+                rejection_reason = None
 
                 # 验证并应用决策
                 result = await self._apply_decision(
@@ -123,8 +129,25 @@ class Orchestrator:
                 )
 
                 if not result["accepted"]:
+
+                    # COMPLETE 因为还有未完成的 SubGoal 被拒绝：
+                    # 不终止任务，把拒绝原因反馈给 Planner，进入下一轮决策。
+                    if result.get("code") == "incomplete_subgoals":
+                        rejection_reason = result["reason"]
+
+                        logger.warning(
+                            "Planner COMPLETE rejected because SubGoals are unfinished. "
+                            "run_id=%s, reason=%s",
+                            run_id,
+                            rejection_reason,
+                        )
+
+                        continue
+
+                    # 其他拒绝仍然按照原逻辑处理
                     return {
                         "status": "decision_rejected",
+                        "code": result.get("code"),
                         "reason": result["reason"],
                         "task_state": task_state,
                     }
@@ -157,7 +180,7 @@ class Orchestrator:
                     deps=deps,
                 )
 
-                # 更新任务状态
+                # 更新任务状态并保存执行输出
                 await self._handle_execution_report(
                     report=report,
                     task_state=task_state,
@@ -188,18 +211,19 @@ class Orchestrator:
                     run_id,
                 )
 
-
     async def _call_planner(
         self,
         task_state: TaskState,
         deps: BrowserDeps,
         report: ExecutionReport | None = None,
+        rejection_reason: str | None = None,
     ) -> PlannerDecision:
 
         return await self._planner.plan(
             task_state=task_state,
             deps=deps,
             execution_report=report,
+            rejection_reason=rejection_reason,
         )
 
     async def _apply_decision(
@@ -233,28 +257,23 @@ class Orchestrator:
 
             return self._accepted(subgoal)
 
-        # CONTINUE：追加一个新 SubGoal
-                # CONTINUE：在现有任务图基础上追加 SubGoal
+        # CONTINUE：在现有任务图基础上追加 SubGoal
         if decision.decision == DecisionType.CONTINUE:
 
-            # 1. 合并现有任务和 Planner 新生成的任务
             candidate_subgoals = [
                 *task_state.subgoals,
                 *(decision.subgoals or []),
             ]
 
-            # 2. 校验合并后的完整任务图
             try:
                 self._validator.validate(candidate_subgoals)
             except ValueError as exc:
                 return self._rejected(str(exc))
 
-            # 3. 校验通过，更新并保存 TaskState
             task_state.subgoals = candidate_subgoals
 
             await self._save_task_state(task_state)
 
-            # 4. 选择当前可以执行的任务
             subgoal = self._select_ready_subgoal(task_state)
 
             if subgoal is None:
@@ -263,7 +282,6 @@ class Orchestrator:
                 )
 
             return self._accepted(subgoal)
-
 
         # REPLAN：保留已完成任务，替换未完成任务
         elif decision.decision == DecisionType.REPLAN:
@@ -354,17 +372,21 @@ class Orchestrator:
         # COMPLETE：标记整个任务完成
         elif decision.decision == DecisionType.COMPLETE:
 
-            all_completed = (
-                len(task_state.subgoals) > 0
-                and all(
-                    item.status == SubGoalStatus.COMPLETED
-                    for item in task_state.subgoals
+            if not task_state.subgoals:
+                return self._rejected(
+                    "Cannot complete task because no SubGoals exist",
+                    code="complete_without_subgoals",
                 )
+
+            all_completed = all(
+                item.status == SubGoalStatus.COMPLETED
+                for item in task_state.subgoals
             )
 
             if not all_completed:
                 return self._rejected(
-                    "Cannot complete task while SubGoals remain unfinished"
+                    "Cannot complete task while SubGoals remain unfinished",
+                    code="incomplete_subgoals",
                 )
 
             task_state.status = TaskStatus.COMPLETED
@@ -446,11 +468,43 @@ class Orchestrator:
             ExecutionStatus.INTERRUPTED: SubGoalStatus.BLOCKED,
         }
 
+        # 1. 更新 SubGoal 执行状态
         target.status = status_mapping[report.status]
 
+        # 2. 将 ExecutionReport 转换为可持久化的输出模型
+        output = SubGoalOutput(
+            subgoal_id=report.subgoal_id,
+            summary=report.summary,
+            result=report.result,
+        )
+
+        # 3. 根据 subgoal_id 更新已有输出，避免重复追加
+        existing_index = next(
+            (
+                index
+                for index, item in enumerate(task_state.outputs)
+                if item.subgoal_id == report.subgoal_id
+            ),
+            None,
+        )
+
+        if existing_index is None:
+            task_state.outputs.append(output)
+        else:
+            task_state.outputs[existing_index] = output
+
+        # 4. 清除当前执行中的 SubGoal
         task_state.current_subgoal_id = None
 
+        # 5. 保存更新后的完整 TaskState
         await self._save_task_state(task_state)
+
+        logger.info(
+            "Execution report saved: run_id=%s, subgoal_id=%s, status=%s",
+            task_state.run_id,
+            report.subgoal_id,
+            report.status.value,
+        )
 
     def _select_ready_subgoal(
         self,
@@ -495,11 +549,16 @@ class Orchestrator:
             "reason": "Decision accepted",
         }
 
-    def _rejected(self, reason: str) -> dict:
+    def _rejected(
+        self,
+        reason: str,
+        code: str = "decision_rejected",
+    ) -> dict:
         return {
             "accepted": False,
             "terminal": False,
             "subgoal": None,
+            "code": code,
             "reason": reason,
         }
 
