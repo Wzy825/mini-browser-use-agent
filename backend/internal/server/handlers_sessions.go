@@ -208,6 +208,29 @@ func (d Deps) handleLive(w http.ResponseWriter, r *http.Request) {
 	frames := s.SubscribeLive()
 	defer s.UnsubscribeLive(frames)
 
+	writeFrame := func(jpg []byte) error {
+		seq++
+		flags := uint16(0)
+		if seq == 1 {
+			flags |= 1 // 第一帧必须是关键帧
+		}
+		buf := make([]byte, 16+len(jpg))
+		buf[0] = 'F'
+		buf[1] = 1
+		binary.BigEndian.PutUint16(buf[2:4], flags)
+		binary.BigEndian.PutUint32(buf[4:8], seq)
+		binary.BigEndian.PutUint64(buf[8:16], uint64(time.Now().UnixMilli()))
+		copy(buf[16:], jpg)
+		return conn.WriteMessage(websocket.BinaryMessage, buf)
+	}
+
+	// 首帧补发：连上时已经有帧就立刻发，静态页面可能不会再出新帧
+	if jpg := s.LastFrame(); len(jpg) > 0 {
+		if err := writeFrame(jpg); err != nil {
+			return
+		}
+	}
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -242,6 +265,7 @@ func (d Deps) handleLive(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-tk.C:
+			s.Touch()
 			if s.State() != browser.SessionRunning {
 				_ = conn.WriteJSON(map[string]any{"type": "closed", "state": s.State()})
 				return
