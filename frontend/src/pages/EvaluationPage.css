@@ -1,0 +1,38 @@
+.evaluation-page
+{
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+
+.evaluation-page h1
+{
+  margin: 0 0 16px;
+  font-size: 26px;
+}
+
+.evaluation-page .ant-input-search
+{
+  max-width: 560px;
+}
+
+.evaluation-page section
+{
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fffdfa;
+}
+
+.evaluation-page .ant-empty
+{
+  margin-block: 48px;
+}
+
+.report-step
+{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}

@@ -4,6 +4,7 @@ import CreateRunPage from './pages/CreateRunPage'
 import RunDetailPage from './pages/RunDetailPage'
 import { lazy, Suspense } from 'react'
 const BrowserPage = lazy(() => import('./pages/BrowserPage'))
+const EvaluationPage = lazy(() => import('./pages/EvaluationPage'))
 import {List, House, PanelTop, Workflow, UserRound, ChartColumn, CircleUserRound, ChevronDown} from 'lucide-react'
 
 export default function App() {
@@ -55,14 +56,18 @@ export default function App() {
             <span>Profile</span>
             <small>待开发</small>
           </span>
-          <span className="nav-item unavailable">
+          <NavLink className="nav-item" to="/evaluation">
             <ChartColumn size={20} strokeWidth={1.8}/>
             <span>测评中心</span>
-            <small>待开发</small>
-          </span>
+          </NavLink>
         </nav>
         <div className="app-content">
           <Routes>
+            <Route path="/evaluation" element={
+              <Suspense fallback={<div role="status">正在加载测评中心…</div>}>
+                <EvaluationPage />
+              </Suspense>
+            } />
             <Route path="/browsers" element={
               <Suspense fallback={<div role="status">正在加载浏览器…</div>}>
                 <BrowserPage />
