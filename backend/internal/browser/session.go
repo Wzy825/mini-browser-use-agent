@@ -34,11 +34,12 @@ type Session struct {
 	pageID  string // 首屏 targetId
 	pageSID string // 首屏 sessionId（Page/Runtime/Input 都用它）
 
-	stopOnce sync.Once
-	obsMu    sync.Mutex
-	elemByID map[string]int
-	liveMu   sync.Mutex // ← 新增
-	liveSubs map[chan []byte]struct{}
+	stopOnce  sync.Once
+	obsMu     sync.Mutex
+	elemByID  map[string]int
+	liveMu    sync.Mutex // ← 新增
+	liveSubs  map[chan []byte]struct{}
+	lastFrame []byte
 }
 
 type SessionOptions struct {

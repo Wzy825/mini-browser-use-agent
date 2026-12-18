@@ -19,6 +19,7 @@ func (s *Session) UnsubscribeLive(ch chan []byte) {
 
 func (s *Session) broadcastFrame(jpg []byte) {
 	s.liveMu.Lock()
+	s.lastFrame = jpg
 	for ch := range s.liveSubs {
 		select {
 		case ch <- jpg:
@@ -26,4 +27,10 @@ func (s *Session) broadcastFrame(jpg []byte) {
 		}
 	}
 	s.liveMu.Unlock()
+
+}
+func (s *Session) LastFrame() []byte {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	return s.lastFrame
 }
