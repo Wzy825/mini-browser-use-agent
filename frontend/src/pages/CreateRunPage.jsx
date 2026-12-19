@@ -5,8 +5,10 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { cases } from '../mocks/cases'
-import { listRuns } from '../services/runs'
-import { useCreateRunMutation } from '../api/runsApi'
+import {
+  useCreateRunMutation,
+  useGetRunsQuery
+} from '../api/runsApi'
 import './CreateRunPage.css'
 
 const statusLabels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' }
@@ -87,8 +89,16 @@ export default function CreateRunPage() {
   const [filter, setFilter] = useState('all')
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 10
-  // 列表包含演示样例和自己创建的本地任务。
-  const [runs, setRuns] = useState(() => listRuns())
+  // 获取任务列表，由 RTK Query 管理请求状态和缓存
+  const {
+    data,
+    isLoading,
+    isFetching,
+    error: listError,
+    refetch
+  } = useGetRunsQuery()
+  // 数据还没有返回时，使用空数组
+  const runs = data?.items ?? []
   const visibleRuns = runs.filter(run => filter === 'all' || run.status === filter)
   
   const totalPages = Math.ceil(visibleRuns.length / pageSize)
@@ -109,6 +119,7 @@ export default function CreateRunPage() {
     const formData = new FormData(event.currentTarget)
     const goal = formData.get('goal').trim()
     const startUrl = formData.get('startUrl').trim()
+    const expectedTitle = formData.get('expectedTitle').trim()
     if (!goal || !startUrl) {
       setValidationError('请填写任务目标和测试页地址')
       return
@@ -117,6 +128,7 @@ export default function CreateRunPage() {
     const { data: created } = await createRun({
       goal,
       startUrl,
+      expectedTitle: expectedTitle || undefined,
       mockSettings: {
         profile: formData.get('profile'),
         format: formData.get('format'),
@@ -140,8 +152,9 @@ export default function CreateRunPage() {
           <div className="heading-actions">
             <button
               className="secondary-button"
-              aria-label="刷新本地任务"
-              onClick={() => setRuns(listRuns())}
+              aria-label="刷新任务列表"
+              onClick={() => refetch()}
+              disabled={isFetching}
             >
               <RefreshCw size={18} strokeWidth={1.8} aria-hidden="true" />
             </button>
@@ -219,7 +232,27 @@ export default function CreateRunPage() {
               ))}
             </tbody>
           </table>
-          {visibleRuns.length === 0 && <div className="task-empty"><h2>暂无{filter === 'all' ? '' : '此状态的'}任务</h2></div>}
+          {/* 首次加载任务列表 */}
+          {isLoading && (
+            <div className="task-empty">
+              <h2>正在加载任务...</h2>
+            </div>
+          )}
+
+          {/* 请求失败 */}
+          {listError && (
+            <div className="task-empty" role="alert">
+              <h2>任务列表加载失败</h2>
+              <p>{listError.message}</p>
+            </div>
+          )}
+
+          {/* 请求成功，但没有符合条件的任务 */}
+          {!isLoading && !listError && visibleRuns.length === 0 && (
+            <div className="task-empty">
+              <h2>暂无{filter === 'all' ? '' : '此状态的'}任务</h2>
+            </div>
+          )}
         </div>
 
         {/*底部总结栏以及页码 */}
@@ -276,6 +309,8 @@ export default function CreateRunPage() {
           <div className="form-field">
             <label htmlFor="startUrl">测试页地址 <span>*</span></label>
             <input id="startUrl" name="startUrl" type="url" required placeholder="https://example.test/demo" />
+            <label htmlFor="expectedTitle">预期页面标题（可选）</label>
+            <input id="expectedTitle" name="expectedTitle" type="text" placeholder="例如：Example Domain" />
           </div>
           {fields.map(field => (
             <TaskSelect key={field.name} {...field} />
