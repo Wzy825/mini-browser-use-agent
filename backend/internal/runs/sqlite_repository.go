@@ -334,6 +334,57 @@ func (r *SQLiteRunRepository) GetByID(
 	return &run, nil
 }
 
+func (r *SQLiteRunRepository) List(
+	ctx context.Context,
+) ([]RunListItem, error) {
+	const query = `
+		SELECT
+			run_id,
+			goal,
+			start_url,
+			status,
+			created_at
+		FROM runs
+		ORDER BY created_at DESC
+	`
+
+	rows, err := r.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list runs: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]RunListItem, 0)
+
+	for rows.Next() {
+		var item RunListItem
+		var createdAt string
+
+		if err := rows.Scan(
+			&item.RunID,
+			&item.Goal,
+			&item.StartURL,
+			&item.Status,
+			&createdAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan run: %w", err)
+		}
+
+		item.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt)
+		if err != nil {
+			return nil, fmt.Errorf("parse run created_at: %w", err)
+		}
+
+		items = append(items, item)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate runs: %w", err)
+	}
+
+	return items, nil
+}
+
 func (r *SQLiteRunRepository) UpdateSession(
 	ctx context.Context,
 	runID string,

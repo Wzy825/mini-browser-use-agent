@@ -71,13 +71,13 @@ func (s *RunService) CreateRun(
 	// 3. 初始化 Run
 	run := &Run{
 		ExpectedTitle: strings.TrimSpace(req.ExpectedTitle),
-		RunID:     runID,
-		Goal:      req.Goal,
-		StartURL:  req.StartURL,
-		Status:    RunStatusPending,
-		Session:   nil,
-		Steps:     make([]Step, 0),
-		CreatedAt: now,
+		RunID:         runID,
+		Goal:          req.Goal,
+		StartURL:      req.StartURL,
+		Status:        RunStatusPending,
+		Session:       nil,
+		Steps:         make([]Step, 0),
+		CreatedAt:     now,
 	}
 	// 6. 构造发送给 Python 的请求
 	request := agent.AgentExecuteRequest{
@@ -135,6 +135,20 @@ func (s *RunService) GetRun(
 		Steps:   run.Steps,
 		Result:  run.Result,
 		Error:   run.Error,
+	}, nil
+}
+
+func (s *RunService) ListRuns(
+	ctx context.Context,
+) (*ListRunsResponse, error) {
+	items, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list runs: %w", err)
+	}
+
+	return &ListRunsResponse{
+		Total: len(items),
+		Items: items,
 	}, nil
 }
 

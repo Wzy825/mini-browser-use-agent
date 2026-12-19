@@ -71,3 +71,16 @@ type GetRunResponse struct {
 	Result  any       `json:"result,omitempty"`
 	Error   *RunError `json:"error,omitempty"`
 }
+
+type RunListItem struct {
+	RunID     string    `json:"runId"`
+	Goal      string    `json:"goal"`
+	StartURL  string    `json:"startUrl"`
+	Status    RunStatus `json:"status"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type ListRunsResponse struct {
+	Total int           `json:"total"`
+	Items []RunListItem `json:"items"`
+}
