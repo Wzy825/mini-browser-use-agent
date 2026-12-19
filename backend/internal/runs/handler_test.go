@@ -119,6 +119,27 @@ func (r *FakeRunRepository) UpdateExecutionResult(
 	return nil
 }
 
+// List 模拟查询所有 Run。
+func (r *FakeRunRepository) List(
+	ctx context.Context,
+) ([]RunListItem, error) {
+	items := make([]RunListItem, 0)
+
+	if r.run == nil {
+		return items, nil
+	}
+
+	items = append(items, RunListItem{
+		RunID:     r.run.RunID,
+		Goal:      r.run.Goal,
+		StartURL:  r.run.StartURL,
+		Status:    r.run.Status,
+		CreatedAt: r.run.CreatedAt,
+	})
+
+	return items, nil
+}
+
 // 创建测试用的 Gin Router。
 func setupTestRouter(repo *FakeRunRepository) *gin.Engine {
 	gin.SetMode(gin.TestMode)

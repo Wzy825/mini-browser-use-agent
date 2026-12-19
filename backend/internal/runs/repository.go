@@ -8,7 +8,7 @@ import (
 var ErrRunNotFound = errors.New("run没找到")
 
 var ErrExecutionResultConflict = errors.New(
-    "run有问题",
+	"run有问题",
 )
 
 type RunRepository interface {
@@ -48,6 +48,7 @@ type RunRepository interface {
 	// 	step *Step,
 	// ) error
 
+	List(ctx context.Context) ([]RunListItem, error)
 	// UpdateStep(
 	// 	ctx context.Context,
 	// 	runID string,
