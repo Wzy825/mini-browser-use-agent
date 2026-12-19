@@ -3,11 +3,12 @@ import http from './http'
 //创建、详情、任务操作
 
 //创建任务，返回 {runId, status}
-export async function createRun({ goal, startUrl}) {
+export async function createRun({ goal, startUrl, expectedTitle}) {
     //axios把对象最为JSON请求体发送
     const response = await http.post('/runs', {
         goal,
         startUrl,
+        expectedTitle
     })
 
     return response.data
@@ -20,6 +21,11 @@ export async function getRun(runId) {
         `/runs/${encodeURIComponent(runId)}`,
     )
 
+    return response.data
+}
+//获取全部任务列表
+export async function listRuns() {
+    const response = await http.get('/runs')
     return response.data
 }
 

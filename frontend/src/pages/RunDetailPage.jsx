@@ -105,7 +105,10 @@ export default function RunDetailPage() {
       message: '浏览器启动超时，请稍后重新创建任务。',
     }
   }
-
+  //判断当前任务是否为前端模拟任务
+  const isMockRun = 
+    runId.startsWith('demo_') ||
+    runId.startsWith('mock_')
   return (
     <main className="run-detail-page">
       {error && (
@@ -172,7 +175,12 @@ export default function RunDetailPage() {
             <h2>{run.goal || '浏览器任务'}</h2>
             <dl className="run-metadata">
               <dt>运行编号</dt><dd>{run.runId}</dd>
-              <dt>测评</dt><dd><Link to={`/evaluation?runId=${encodeURIComponent(runId)}`}>查看本次测评</Link></dd>
+              {!isMockRun && 
+                <>
+                  <dt>测评</dt>
+                  <dd><Link to={`/evaluation?runId=${encodeURIComponent(runId)}`}>查看本次测评</Link></dd>
+                </>
+              }
               <dt>测试页地址</dt><dd>{run.startUrl || '未记录'}</dd>
             </dl>
           </section>

@@ -1,5 +1,5 @@
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react'
-import { createRun, getRun, submitRunAction } from '../services/runs'
+import { createRun, getRun, submitRunAction, fetchRuns } from '../services/runs'
 
 // 兼容后端返回的错误字符串和 Mock 返回的错误对象。
 function requestError(error) {
@@ -12,6 +12,7 @@ function requestError(error) {
 
 export const runsApi = createApi({
     reducerPath: 'runsApi',
+    tagTypes:['RunList'],
 
     // 继续使用已有的 Axios 和 services
     baseQuery: fakeBaseQuery(),
@@ -21,9 +22,9 @@ export const runsApi = createApi({
 
         // 提交表单时才触发，额外配置只交给 Mock 保存。
         createRun: builder.mutation({
-            async queryFn({ goal, startUrl, mockSettings }) {
+            async queryFn({ goal, startUrl, expectedTitle, mockSettings }) {
                 try {
-                    const data = await createRun({ goal, startUrl }, mockSettings)
+                    const data = await createRun({ goal, startUrl, expectedTitle }, mockSettings)
                     if (!data?.runId) {
                         return { error: { status: 'INVALID_RESPONSE', message: '创建响应缺少任务编号' } }
                     }
@@ -31,7 +32,11 @@ export const runsApi = createApi({
                 } catch (error) {
                     return { error: requestError(error) }
                 }
-            }
+            },
+
+            // 创建成功后，让任务列表缓存失效
+            invalidatesTags: (result, error) =>
+                error ? [] : ['RunList'],
         }),
 
         // 操作受理后仍以详情接口返回的任务状态为准。
@@ -64,9 +69,27 @@ export const runsApi = createApi({
                     return { error: requestError(error) }
                 }
             }
-        })
-    })
+        }),
+
+        // 查询全部任务
+        getRuns: builder.query({
+            async queryFn() {
+                try {
+                    const data = await fetchRuns()
+                    return { data }
+                } catch (error) {
+                    return { error: requestError(error) }
+                }
+            },
+            providesTags: ['RunList'],
+        }),
+    }),
 })
 
 // 导出自动生成的 Hook
-export const { useGetRunQuery, useCreateRunMutation, useSubmitRunActionMutation } = runsApi
+export const {
+    useGetRunQuery,
+    useGetRunsQuery,
+    useCreateRunMutation,
+    useSubmitRunActionMutation
+} = runsApi
