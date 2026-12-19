@@ -132,7 +132,7 @@ func (r *SQLiteRunRepository) EvaluationSnapshot(ctx context.Context, id string)
 		if s.Error == nil {
 			event.Observation = s.Summary
 		}
-		if s.Status == "succeeded" && s.Change != "" {
+		if s.Status == "succeeded" && (s.Action == "observe" || s.Change != "") {
 			view.Actual = s.Summary
 		}
 		view.Steps = append(view.Steps, event)

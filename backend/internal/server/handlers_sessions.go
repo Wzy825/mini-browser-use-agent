@@ -133,7 +133,24 @@ func (d Deps) handleObserve(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, err)
 		return
 	}
+	if d.History != nil {
+		if req.StepNo > math.MaxInt32 {
+			writeCode(w, browser.ErrInvalidInput, "步号超出范围")
+			return
+		}
+		if err := d.bindSession(r.Context(), req.RunID, s, req.StepNo); err != nil {
+			writeHistoryError(w, err)
+			return
+		}
+	}
+
 	snap, err := s.Observe(r.Context(), req.StepNo)
+	if d.History != nil {
+		if saveErr := d.recordObservation(r.Context(), id, req, snap, err); saveErr != nil {
+			writeHistoryError(w, saveErr)
+			return
+		}
+	}
 	if err != nil {
 		writeCodeError(w, err)
 		return

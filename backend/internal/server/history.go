@@ -59,3 +59,37 @@ func (d Deps) recordAction(ctx context.Context, sessionID string, req browser.Ac
 	}
 	return nil
 }
+
+// 仅记录独立的 /observe。open、click 的内部观察已随动作记录，共用该动作的步号。
+func (d Deps) recordObservation(ctx context.Context, sid string, req browser.ObserveReq, snap *browser.PageSnapshot, observeErr error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	step := evaluation.StepEvent{
+		RunID: req.RunID, SessionID: sid, StepNo: req.StepNo,
+		OccurredAt: time.Now().UTC(), Action: "observe", Status: browser.EventSucceeded,
+	}
+	switch {
+	case errors.Is(observeErr, context.DeadlineExceeded):
+		step.Error = &evaluation.StepError{Code: browser.ErrTimeout, Message: "读取页面超时", Retryable: browser.Retryable(browser.ErrTimeout)}
+	case observeErr != nil:
+		step.Error = &evaluation.StepError{Code: "INTERNAL", Message: "读取页面失败"}
+		var ce *browser.CodeError
+		if errors.As(observeErr, &ce) {
+			step.Error = &evaluation.StepError{
+				Code: ce.Code, Message: ce.Message, Retryable: browser.Retryable(ce.Code),
+			}
+		}
+	case snap == nil || snap.SessionID != sid || snap.StepNo != req.StepNo:
+		return errors.New("observation does not match request")
+	case snap.Error != nil:
+		e := snap.Error
+		step.Error = &evaluation.StepError{Code: e.Code, Message: e.Message, Retryable: e.Retryable}
+	default:
+		step.Observation = snap.Title
+	}
+	if step.Error != nil {
+		step.Status = browser.EventFailed
+	}
+	return d.History.CompleteStep(ctx, step)
+}
