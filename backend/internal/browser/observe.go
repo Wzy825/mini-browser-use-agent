@@ -44,16 +44,21 @@ func (s *Session) Observe(ctx context.Context, stepNo int) (*PageSnapshot, error
 	// url + title 一次 evaluate 拿两个
 	var meta struct {
 		Result struct {
-			Value struct {
+			Value *struct {
 				URL   string `json:"url"`
 				Title string `json:"title"`
 			} `json:"value"`
 		} `json:"result"`
 	}
-	_ = s.cdp.Call(ctx, s.pageSID, "Runtime.evaluate", map[string]any{
+	if err := s.cdp.Call(ctx, s.pageSID, "Runtime.evaluate", map[string]any{
 		"expression":    "({url: location.href, title: document.title})",
 		"returnByValue": true,
-	}, &meta)
+	}, &meta); err != nil {
+		return nil, fmt.Errorf("读取页面地址和标题: %w", err)
+	}
+	if meta.Result.Value == nil {
+		return nil, fmt.Errorf("浏览器未返回页面地址和标题")
+	}
 
 	snap := &PageSnapshot{
 		SessionID: s.ID,

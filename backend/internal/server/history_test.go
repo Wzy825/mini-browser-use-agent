@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -243,5 +244,146 @@ func testHistory(t *testing.T, live bool) {
 	getJSON(t, h, "/api/runs/"+ids[0]+"/timeline", 500, &problem)
 	if problem.Code != "RUN_HISTORY_ERROR" {
 		t.Fatal(problem)
+	}
+}
+
+func TestObservationHistory(t *testing.T) {
+	ctx := t.Context()
+	db, err := runs.OpenSQLite(filepath.Join(t.TempDir(), "observations.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := runs.NewSQLiteRunRepository(db)
+	svc := runs.NewRunService(repo)
+	deps := Deps{Runs: runs.NewRunHandler(svc), History: repo}
+	h := NewRouter(deps)
+	session := runs.Session{SessionID: "shared", Status: "ready"}
+	for _, tc := range []struct {
+		name, expected, title, unavailable string
+		err                                error
+	}{
+		{name: "match", expected: "Sales", title: "Sales"},
+		{name: "mismatch", expected: "Home", title: "Sales"},
+		{name: "no expectation", title: "Sales", unavailable: "创建任务时未设置预期标题 expectedTitle"},
+		{name: "no title", expected: "Home", title: "  ", unavailable: "没有可核对的页面标题"},
+		{name: "failed observation", expected: "Home", err: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			var created runs.CreateRunResponse
+			postHistory(t, h, "/runs", runs.CreateRunRequest{
+				Goal: "read title", StartURL: "https://example.org", ExpectedTitle: tc.expected,
+			}, 202, &created)
+			id := created.RunID
+			must(svc.HandleExecutionResult(ctx, agent.AgentExecuteResult{RunID: id, Status: agent.ExecuteStatusRunning}))
+			// 后续成功观察必须取代旧标题，观察失败则保留上一次成功的证据。
+			must(repo.BindSession(ctx, id, session, 1))
+			must(repo.CompleteStep(ctx, evaluation.StepEvent{
+				RunID: id, SessionID: session.SessionID, StepNo: 1, OccurredAt: time.Now(),
+				Action: "open", Change: "navigated", Status: "succeeded", Observation: "Home",
+			}))
+			must(repo.BindSession(ctx, id, session, 2))
+			req := browser.ObserveReq{RunID: id, StepNo: 2}
+			snap := &browser.PageSnapshot{SessionID: session.SessionID, StepNo: 2, Title: tc.title}
+			final := agent.AgentExecuteResult{RunID: id, Status: agent.ExecuteStatusCompleted, Result: "Home"}
+			if tc.err != nil {
+				snap = nil
+				msg := "读取页面超时"
+				final.Status, final.Error, final.Result = agent.ExecuteStatusFailed, &msg, ""
+			}
+			must(deps.recordObservation(ctx, session.SessionID, req, snap, tc.err))
+			must(svc.HandleExecutionResult(ctx, final))
+			path := "/api/runs/" + id + "/evaluation"
+			if tc.unavailable != "" {
+				var problem struct{ Code, Message string }
+				getJSON(t, h, path, 409, &problem)
+				if problem.Code != "EVALUATION_UNAVAILABLE" || problem.Message != tc.unavailable {
+					t.Fatal(problem)
+				}
+				return
+			}
+			var v evaluation.Verdict
+			getJSON(t, h, path, 200, &v)
+			if tc.err != nil {
+				if v.Passed || v.FailedStep != 2 || v.Actual != "Home" || v.Reason != "timeout 读取页面超时" {
+					t.Fatal(v)
+				}
+			} else if v.Actual != tc.title || v.Passed != (tc.title == tc.expected) {
+				t.Fatal(v)
+			}
+		})
+	}
+}
+
+func TestObserveOnly(t *testing.T) {
+	if os.Getenv("MBA_TEST_CHROME") != "1" {
+		t.Skip("设置 MBA_TEST_CHROME=1 启动真实浏览器")
+	}
+	ctx := t.Context()
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<title>Home</title>")
+	}))
+	defer page.Close()
+
+	db, err := runs.OpenSQLite(filepath.Join(t.TempDir(), "observe.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := runs.NewSQLiteRunRepository(db)
+	svc := runs.NewRunService(repo)
+	mgr := browser.NewManager(browser.SessionIdleTTL)
+	mgr.Start(ctx)
+	defer mgr.Close()
+	h := NewRouter(Deps{Runs: runs.NewRunHandler(svc), History: repo, Sessions: mgr})
+
+	var created runs.CreateRunResponse
+	postHistory(t, h, "/runs", runs.CreateRunRequest{
+		Goal: "read title", StartURL: page.URL, ExpectedTitle: "Home",
+	}, 202, &created)
+	id := created.RunID
+	if err := svc.HandleExecutionResult(ctx, agent.AgentExecuteResult{
+		RunID: id, Status: agent.ExecuteStatusRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var session browser.CreateSessionResp
+	postHistory(t, h, "/api/v1/sessions", browser.CreateSessionReq{
+		RunID: id, ProjectID: "test", ClientRequestID: id, TimeoutMinutes: 2, StartURL: page.URL,
+	}, 202, &session)
+	url := "/api/v1/sessions/" + session.SessionID + "/observe"
+	req := browser.ObserveReq{RunID: id, StepNo: 1}
+	var snap browser.PageSnapshot
+	postHistory(t, h, url, req, 200, &snap)
+	var problem struct{ Code string }
+	postHistory(t, h, url, req, 409, &problem)
+	if problem.Code != "RUN_CONFLICT" {
+		t.Fatal(problem)
+	}
+	if snap.Title != "Home" {
+		t.Fatal(snap)
+	}
+	if err := svc.HandleExecutionResult(ctx, agent.AgentExecuteResult{
+		RunID: id, Status: agent.ExecuteStatusCompleted, Result: "unrelated agent text",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var v evaluation.Verdict
+	getJSON(t, h, "/api/runs/"+id+"/evaluation", 200, &v)
+	if !v.Passed || v.Actual != "Home" || v.Expected != "Home" {
+		t.Fatal(v)
+	}
+	var list struct{ Steps []evaluation.StepEvent }
+	getJSON(t, h, "/api/runs/"+id+"/timeline", 200, &list)
+	if len(list.Steps) != 1 || list.Steps[0].StepNo != 1 ||
+		list.Steps[0].Action != "observe" || list.Steps[0].Observation != "Home" {
+		t.Fatal(list)
 	}
 }

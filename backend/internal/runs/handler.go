@@ -78,3 +78,17 @@ func (h *RunHandler) GetRun(c *gin.Context) {
 
 	c.JSON(http.StatusOK, resp)
 }
+
+func (h *RunHandler) ListRuns(c *gin.Context) {
+	resq, err := h.service.ListRuns(
+		c.Request.Context(),
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "internal server error",
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, resq)
+}

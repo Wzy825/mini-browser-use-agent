@@ -24,7 +24,9 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 ### 查询任务详情
 
-标题评测用例可在创建时增加可选字段 `expectedTitle`。运行创建后通过 `GET /api/runs/{runId}/timeline` 查询步骤。任务终态后通过 `GET /api/runs/{runId}/evaluation` 查询标题判定，未指定预期标题时返回 409。步骤错误可从详情的 `steps[].error` 或时间轴的 `steps[].error` 读取，包含 `code`、`message` 和 `retryable`。具体调用和复测见[后端接入说明](../backend/README.md#执行模块如何写入运行记录)。
+创建标题评测任务时在请求体中传入 `expectedTitle`，普通任务可省略。运行创建后通过 `GET /api/runs/{runId}/timeline` 查询步骤。步骤错误可从详情的 `steps[].error` 或时间轴的 `steps[].error` 读取，包含 `code`、`message` 和 `retryable`。
+
+通过 `GET /api/runs/{runId}/evaluation` 查询判定。实际标题来自按步号排序的最后一次成功观察或动作回执。状态尚未到达 `succeeded` 或 `failed`、缺少预期标题、成功运行缺少实际标题时返回 409 `EVALUATION_UNAVAILABLE`，前端可展示 `message`。有预期标题时，标题不符或执行失败均返回 200 和 `passed: false`。具体调用和复测见[后端接入说明](../backend/README.md#执行模块如何写入运行记录)。
 
 `GET /runs/{runId}`，由罗权负责。查到任务返回 HTTP 200，找不到返回 HTTP 404 与 `RUN_NOT_FOUND`。请求失败由 HTTP 状态表示，任务执行失败由响应体里的任务状态表示。
 
@@ -79,7 +81,7 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 | --- | --- | --- |
 | `POST /api/v1/sessions` | `run_id`、`start_url`，以及约定的项目、视口、超时和可选 Profile 配置 | HTTP 202，`{"session_id":"session_001","status":"starting","poll_after_ms":500}`。任务模块按返回的间隔查会话。 |
 | `GET /api/v1/sessions/{id}` | 会话编号 | `starting/running/stopped/failed`。可预览时提供 `preview_url`，失败时提供 `status_reason`。任务层将可预览的 `running` 映射为公开会话的 `ready`。 |
-| `POST /api/v1/sessions/{id}/observe` | 运行编号和约定的观察参数 | 页面 URL、标题和用于决策的观察结果。是否带截图引用按浏览器和 Agent 的实际联调确定。 |
+| `POST /api/v1/sessions/{id}/observe` | `run_id`、`step_no`，与同次运行的 `/act` 共用步号序列 | 返回页面 URL、标题和观察结果。启用执行记录时，独立观察记为 `observe` 步骤，成功时 `observation` 保存页面标题。动作内部读取页面不额外占用步号。 |
 | `POST /api/v1/sessions/{id}/act` | `run_id`、`step_no` 和动作对象 | 动作结果、变化、可选新观察及产物引用。动作执行失败仍可返回 HTTP 200 与 `status: "failed"`，会话不存在等请求错误按 HTTP 状态处理。 |
 | `PATCH /api/v1/sessions/{id}` | 会话编号及停止操作，具体请求体待确认 | 停止会话或返回失败原因。由会话生命周期负责人处理。 |
 

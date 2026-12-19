@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -36,20 +37,31 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	report, err := batch(context.Background(), strings.TrimRight(*api, "/"), cases, *timeout, time.Second)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(report); err != nil {
+	report, batchErr := batch(context.Background(), strings.TrimRight(*api, "/"), cases, *timeout, time.Second)
+	outputErr := writeReport(os.Stdout, report, len(cases))
+	if err := errors.Join(batchErr, outputErr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	if report.Passed != len(cases) {
 		os.Exit(1)
 	}
+}
+
+func writeReport(w io.Writer, report evaluation.Summary, total int) error {
+	if len(report.Results) == 0 {
+		return nil
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if len(report.Results) == total {
+		return enc.Encode(report)
+	}
+	return enc.Encode(struct {
+		evaluation.Summary
+		Partial bool
+		Total   int
+	}{Summary: report, Partial: true, Total: total})
 }
 
 func batch(ctx context.Context, base string, cases []runs.CreateRunRequest, timeout, poll time.Duration) (evaluation.Summary, error) {
@@ -74,8 +86,9 @@ func batch(ctx context.Context, base string, cases []runs.CreateRunRequest, time
 		if v.Passed {
 			report.Passed++
 		}
+		// 中断时只按已获得判定的用例统计。
+		report.PassRate = float64(report.Passed) / float64(len(report.Results))
 	}
-	report.PassRate = float64(report.Passed) / float64(len(cases))
 	return report, nil
 }
 
