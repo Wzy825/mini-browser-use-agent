@@ -69,7 +69,7 @@ Invoke-RestMethod "$run/evaluation"
 | 400 | `INVALID_STEP_NO` | 步号缺失、重复或格式、范围不正确 |
 | 404 | `RUN_NOT_FOUND` | 未找到运行，优先于步号检查 |
 | 404 | `REPLAY_NOT_FOUND` | 运行存在，但找不到录像或指定步骤 |
-| 409 | `EVALUATION_UNAVAILABLE` | 当前状态或预期值尚不满足评测条件 |
+| 409 | `EVALUATION_UNAVAILABLE` | 任务尚未成功或失败、创建时未设预期标题，或成功任务缺少实际标题。具体原因见 `message` |
 | 500 | `INVALID_REPLAY_DATA` | 录像或步骤时间缺失，或步骤早于录像开始 |
 | 500 | `ENCODING_FAILED` | 响应无法编码为 JSON |
 | 500 | `RUN_HISTORY_ERROR` | 运行记录读写失败 |
@@ -79,9 +79,9 @@ Invoke-RestMethod "$run/evaluation"
 ## 执行模块如何写入运行记录
 
 1. `POST /runs` 接收 `goal` 和 `startUrl`。标题用例另传 `expectedTitle`，仅写入本地评测表，不发给模型。普通任务省略该字段，仍可查询时间轴，标题评测返回 409。
-2. 在 `POST /api/v1/sessions` 中携带任务的 `run_id`。复用会话时，新任务第一次调用 `POST /api/v1/sessions/{id}/act` 会绑定该会话。一个运行只能绑定一个会话。独立建会话可省略运行编号。
-3. 每次 `/act` 使用已创建的 `run_id` 和新的正整数 `step_no`。当前支持 open、click。执行前先占用步号，重复步号、跨会话或已结束的运行返回 409 `RUN_CONFLICT`，未知运行返回 404。客户端断开后服务仍尝试保存回执。遇到写入错误先核对页面及时间轴，未确认动作结果前避免重复点击。
-4. Worker 先发送 running，待动作回执全部返回再发送 completed 或 failed。评测使用最后一次成功动作观察到的标题。失败步的错误码、消息和重试标记随时间轴保存。任务错误消息与末步一致时，详情使用该步的具体错误码。
+2. 在 `POST /api/v1/sessions` 中携带任务的 `run_id`。复用会话时，新任务第一次调用 `/observe` 或 `/act` 会绑定该会话。一个运行只能绑定一个会话。独立建会话可省略运行编号。
+3. 每次 `/observe` 或 `/act` 使用已创建的 `run_id` 和新的正整数 `step_no`，两类请求共用步号序列。执行前先占用步号，重复步号、跨会话或已结束的运行返回 409 `RUN_CONFLICT`，未知运行返回 404。客户端断开后服务仍尝试保存回执。遇到写入错误先核对页面及时间轴，未确认动作结果前避免重复点击。
+4. Worker 先发送 running，待所有回执返回再发送 completed 或 failed。按步号取最后一次成功的 observe、open 或 click 返回的页面标题。成功任务缺少该标题时返回 409，不回退到更早的页面或从 Agent 的结果文本猜测标题。失败步的错误码、消息和重试标记随时间轴保存。任务错误消息与末步一致时，详情使用该步的具体错误码。
 5. 动作回执可带 screenshot 或 download 类型的 `artifacts`。文件提供方也可以调用 `repo.RegisterStepArtifact(ctx, runID, sessionID, step, kind, ref)` 补登记，录像完成后调用 `repo.RegisterRecording(ctx, runID, sessionID, recording)`。引用限无凭据、无查询串和片段的 HTTP(S) 地址或站内绝对路径。文件提供方负责保证可读取，评测服务仅保存引用，不代取、不合成录像。产物查询通过 `source_ref` 返回地址。
 
 首次启动自动新增 `run_expectations`、`run_step_details`、`run_assets`，保留已有任务和步骤。升级前可在停服后备份 SQLite 文件。回退旧版本时保留新增表即可，旧代码不会读它们。
