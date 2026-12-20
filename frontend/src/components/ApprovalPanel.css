@@ -1,0 +1,273 @@
+/* 展开样例时保留左侧预览，右侧只展示演示内容。 */
+.approval-demo > summary
+{
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.approval-demo[open] ~ .run-information-section
+{
+  display: none;
+}
+
+@media (min-width: 1001px)
+{
+  .run-workspace:has(.approval-demo[open])
+  {
+    grid-template-columns: minmax(0, 1fr) clamp(350px, 39%, 465px);
+  }
+}
+
+.approval-panel
+{
+  margin-top: 6px;
+  --agent-color: #656fa5;
+}
+
+.approval-panel .ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn
+{
+  color: var(--agent-color);
+  font-weight: 600;
+}
+
+.approval-panel .ant-tabs-ink-bar
+{
+  background: var(--agent-color);
+}
+
+.approval-panel .ant-timeline
+{
+  padding: 8px 4px 0;
+}
+
+.approval-panel .ant-timeline-item-content
+{
+  overflow-wrap: anywhere;
+}
+
+/* 消息按时间排列，头像与发送人对齐。 */
+.approval-messages
+{
+  display: grid;
+  gap: 16px;
+  margin: 2px 0 18px;
+  padding: 0;
+  list-style: none;
+}
+
+.approval-messages li
+{
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+}
+
+.approval-avatar
+{
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 50%;
+  color: white;
+  background: #7079ad;
+}
+
+.approval-messages time
+{
+  margin-left: 10px;
+  color: #696e85;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 左上角收窄，长网址和任务编号在气泡内换行。 */
+.approval-messages p
+{
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 3px 10px 10px;
+  background: #eff0f8;
+  color: #303348;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+/* 审批卡片与任务详情的右栏共用宽度 */
+.approval-card
+{
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid #f4bd95;
+  border-radius: 8px;
+  background: #fff6ed;
+}
+
+.approval-card h3
+{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  color: var(--accent);
+}
+
+.approval-card p
+{
+  margin: 4px 0 12px 26px;
+  font-size: 13px;
+}
+
+/* 长编号在值所在的列内换行，避免撑宽侧栏 */
+.approval-card dl
+{
+  margin: 0 0 14px;
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: #fffdfa;
+  font-size: 13px;
+}
+
+.approval-card dl > div
+{
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.approval-card dl > div + div
+{
+  border-top: 1px solid var(--border);
+}
+
+.approval-card dd
+{
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.approval-actions
+{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(106px, 1fr));
+  gap: 8px;
+}
+
+.approval-actions .ant-btn
+{
+  padding-inline: 6px;
+  min-height: 36px;
+  font-weight: 500;
+}
+
+.approval-actions + button
+{
+  margin-top: 8px;
+  color: var(--accent);
+}
+
+/* 接管预览用蓝紫色，与待确认的橙色区分。 */
+.approval-takeover
+{
+  background: #f3f4fb;
+  border-color: #c8cde7;
+}
+
+.approval-takeover h3,
+.approval-takeover .ant-btn-link
+{
+  color: #484f83;
+}
+
+.approval-takeover .ant-btn-link
+{
+  margin-top: 6px;
+}
+
+.approval-panel .approval-outcome
+{
+  background: #f1f8ec;
+  border: 1px solid #c7dfba;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+/* 弹窗挂在页面根节点，单独限定样式，不影响其他 Modal。 */
+.approval-dialog .ant-modal-body
+{
+  padding-block: 12px 8px;
+  line-height: 1.7;
+  color: #514940;
+}
+
+.approval-dialog label
+{
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.approval-dialog .ant-modal-footer
+{
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.approval-dialog .ant-modal-footer .ant-btn
+{
+  min-width: 86px;
+  height: 36px;
+}
+
+/* 步骤时间靠右，未开始的步骤不展示时间。 */
+.approval-progress
+{
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.approval-progress header,
+.approval-step
+{
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.approval-progress header
+{
+  margin-bottom: 16px;
+}
+
+.approval-progress header span,
+.approval-step time
+{
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.approval-progress .ant-steps-item-title,
+.approval-step
+{
+  width: 100%;
+}
+
+@media (max-width: 480px)
+{
+  .run-information .approval-demo
+  {
+    padding: 14px 10px;
+  }
+
+  .approval-card dl > div
+  {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
