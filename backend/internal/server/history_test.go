@@ -232,6 +232,23 @@ func testHistory(t *testing.T, live bool) {
 			if d.Status != "failed" || d.Error == nil || d.Error.Code != code || e == nil || e.Code != code || !e.Retryable || v.FailedStep != 2 || v.Reason != code+" "+e.Message || v.Actual != "Home" {
 				t.Fatal(d, v, e)
 			}
+			if v.Evidence == nil || v.Evidence.Action != "click" || v.Evidence.ErrorCode != code ||
+				v.Evidence.ScreenshotID != "" || v.Evidence.RecordingOffsetMS != nil {
+				t.Fatalf("补登记前的失败证据：%+v", v.Evidence)
+			}
+			// 运行结束后补登记，使用测试引用验证查询结果，不依赖文件服务。
+			must(repo.RegisterStepArtifact(ctx, id, sid, 2, evaluation.ArtifactScreenshot, "/files/click.png"))
+			must(repo.RegisterRecording(ctx, id, sid, evaluation.Recording{
+				Ref: "/files/run.mp4", StartedAt: list.Steps[1].OccurredAt.Add(-1250 * time.Millisecond),
+			}))
+			var updated evaluation.Verdict
+			getJSON(t, h, prefix+"/evaluation", 200, &updated)
+			proof := updated.Evidence
+			if updated.Passed || updated.Reason != v.Reason || proof == nil || proof.ScreenshotID == "" ||
+				proof.Screenshot != "/files/click.png" || proof.RecordingRef != "/files/run.mp4" ||
+				proof.RecordingOffsetMS == nil || *proof.RecordingOffsetMS != 1250 {
+				t.Fatalf("补登记后的失败证据：%+v", proof)
+			}
 		} else if d.Status != "succeeded" || d.Error != nil || v.Actual != "Sales" || d.Result != "agent output" {
 			t.Fatal(d, v)
 		}

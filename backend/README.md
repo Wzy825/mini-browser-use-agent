@@ -44,7 +44,7 @@ Invoke-RestMethod "$run/evaluation"
 | `/timeline` | `steps` 按 `step_no` 升序。每步含 `run_id`、`session_id`、`step_no`、`occurred_at`（RFC 3339）、`action`、`change`、`status`。可选字段为 `element_id`、`target`、`observation` 和 `error`。错误包含 `code`、`message`、`retryable`。 |
 | `/artifacts` | `artifacts` 每项含 `artifact_id`、`run_id`、`session_id`、`kind`（`screenshot` 或 `download`）。已知来源时带 `step_no`。不返回本地文件路径。 |
 | `/replay?step_no=2` | 必须提供一个十进制步号，范围 1 至 2147483647。返回 `step_no`、录像引用 `recording_ref` 和相对录像开始的毫秒数 `offset_ms`，允许偏移为 0。 |
-| `/evaluation` | 返回执行状态 `status`、预期标题 `expected`、实际标题 `actual`、评测结论 `passed`。未通过时有 `reason`，能定位失败步骤时有 `failed_step`。执行成功但标题不符也会返回 `passed: false`。 |
+| `/evaluation` | 返回执行状态 `status`、预期标题 `expected`、实际标题 `actual`、评测结论 `passed`。未通过时有 `reason`，能定位失败步骤时有 `failed_step` 和 `evidence`。执行成功但标题不符也会返回 `passed: false`。 |
 
 例如，`run_failed` 第 2 步点击超时，对应截图 `artifact_2` 和录像 `demo_failed.mp4` 的第 12250 毫秒。查询该运行的评测结果会得到 HTTP 200。
 
@@ -56,9 +56,18 @@ Invoke-RestMethod "$run/evaluation"
   "actual": "",
   "passed": false,
   "failed_step": 2,
-  "reason": "ACTION_TIMEOUT 点击超时"
+  "reason": "ACTION_TIMEOUT 点击超时",
+  "evidence": {
+    "action": "click",
+    "error_code": "ACTION_TIMEOUT",
+    "screenshot_id": "artifact_2",
+    "recording_ref": "demo_failed.mp4",
+    "recording_offset_ms": 12250
+  }
 }
 ```
+
+示例截图只有编号。若截图登记了公开的 `source_ref`，`evidence.screenshot` 会返回该地址。录像未就绪或时间异常时省略录像字段，仍可查看失败原因和已有截图。产物补登记后，重新请求评测即可看到新证据。批量评测的完整报告和中断报告都会在 `Results` 中保留查询当时的证据。
 
 `run_ok` 的第 2 步位于 `demo_ok.mp4` 的第 3000 毫秒，预期和实际标题均为「销售概览」，评测通过。
 
