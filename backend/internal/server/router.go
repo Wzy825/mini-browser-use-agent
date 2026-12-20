@@ -89,32 +89,23 @@ func NewRouter(deps ...Deps) *gin.Engine {
 		r.GET("/runs/:runId", d.Runs.GetRun)
 	} else {
 		r.POST("/runs", func(c *gin.Context) {
-			notImplemented(c.Writer, "Agent Run")
+			notImplemented(c, "Agent Run")
 		})
 		r.GET("/runs/:runId", func(c *gin.Context) {
-			notImplemented(c.Writer, "Agent Run")
+			notImplemented(c, "Agent Run")
 		})
 	}
 
-	// tab：只读枚举。切换不在这里，走 act{focus_tab}，否则丢了 run_id/step_no。
-	r.GET("/api/v1/sessions/:id/tabs", adapt(d.handleTabs))
-
-	// 录像来源：本期恒返回 recording=null + note，不依赖任何实现。
-	r.GET("/api/v1/sessions/:id/recording", adapt(d.handleRecording))
-
-	// Profile：改名 / 软删
-	r.PATCH("/api/v1/profiles/:id", adapt(d.handleRenameProfile))
-	r.DELETE("/api/v1/profiles/:id", adapt(d.handleDeleteProfile))
-
-	// 会话：建 / 查 / 停
-	r.POST("/api/v1/sessions", adapt(d.handleCreateSession))
-	r.GET("/api/v1/sessions/:id", adapt(d.handleGetSession))
-	r.PATCH("/api/v1/sessions/:id", adapt(d.handleStopSession))
-	r.POST("/api/v1/sessions/:id/observe", adapt(d.handleObserve))
-	r.POST("/api/v1/sessions/:id/act", adapt(d.handleAct))
-	r.GET("/api/v1/sessions/:id/live", adapt(d.handleLive))
-	// 框架级兜底：404/405 也返回统一 JSON，别让前端拿到 "404 page not found" 纯文本。
-	// 这两个码是框架级的，不进浏览器业务码表（不参与 Retryable/KnownCode）。
+	r.GET("/api/v1/sessions/:id/tabs", d.handleTabs)
+	r.GET("/api/v1/sessions/:id/recording", d.handleRecording)
+	r.PATCH("/api/v1/profiles/:id", d.handleRenameProfile)
+	r.DELETE("/api/v1/profiles/:id", d.handleDeleteProfile)
+	r.POST("/api/v1/sessions", d.handleCreateSession)
+	r.GET("/api/v1/sessions/:id", d.handleGetSession)
+	r.PATCH("/api/v1/sessions/:id", d.handleStopSession)
+	r.POST("/api/v1/sessions/:id/observe", d.handleObserve)
+	r.POST("/api/v1/sessions/:id/act", d.handleAct)
+	r.GET("/api/v1/sessions/:id/live", d.handleLive)
 	r.NoRoute(func(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{
 			"code":      "ROUTE_NOT_FOUND",
@@ -132,9 +123,6 @@ func NewRouter(deps ...Deps) *gin.Engine {
 
 	return r
 }
-
-// adapt 把 gin 的路径参数写回标准库 Request，让 http.HandlerFunc 原样工作。
-// 依赖 Go 1.22 的 Request.SetPathValue：这样 r.PathValue("id") 在 gin 下也成立。
 func adapt(h http.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		for _, p := range c.Params {
@@ -146,84 +134,79 @@ func adapt(h http.HandlerFunc) gin.HandlerFunc {
 
 // ── tab ────────────────────────────────────────────────
 
-func (d Deps) handleTabs(w http.ResponseWriter, r *http.Request) {
-	sessionID := r.PathValue("id")
+func (d Deps) handleTabs(c *gin.Context) {
+	sessionID := c.Param("id")
 	if sessionID == "" {
-		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		writeCode(c, browser.ErrInvalidInput, "会话编号不能为空")
 		return
 	}
 	if d.Tabs == nil {
-		notImplemented(w, "tab 枚举")
+		notImplemented(c, "tab 枚举")
 		return
 	}
 	resp, err := d.Tabs(sessionID)
 	if err != nil {
-		writeCodeError(w, err)
+		writeCodeError(c, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	c.JSON(http.StatusOK, resp)
 }
 
-// ── 录像 ───────────────────────────────────────────────
-
-func (d Deps) handleRecording(w http.ResponseWriter, r *http.Request) {
-	sessionID := r.PathValue("id")
+func (d Deps) handleRecording(c *gin.Context) {
+	sessionID := c.Param("id")
 	if sessionID == "" {
-		writeCode(w, browser.ErrInvalidInput, "会话编号不能为空")
+		writeCode(c, browser.ErrInvalidInput, "会话编号不能为空")
 		return
 	}
-	writeJSON(w, http.StatusOK, browser.RecordingUnavailable(sessionID))
+	c.JSON(http.StatusOK, browser.RecordingUnavailable(sessionID))
 }
 
-// ── Profile ────────────────────────────────────────────
-
-func (d Deps) handleRenameProfile(w http.ResponseWriter, r *http.Request) {
-	profileID := r.PathValue("id")
+func (d Deps) handleRenameProfile(c *gin.Context) {
+	profileID := c.Param("id")
 	if profileID == "" {
-		writeCode(w, browser.ErrInvalidInput, "Profile 编号不能为空")
+		writeCode(c, browser.ErrInvalidInput, "Profile 编号不能为空")
 		return
 	}
 	if d.RenameProfile == nil {
-		notImplemented(w, "Profile 改名")
+		notImplemented(c, "Profile 改名")
 		return
 	}
 
 	var req browser.RenameProfileReq
-	body := http.MaxBytesReader(w, r.Body, 1<<20)
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	if err := json.NewDecoder(body).Decode(&req); err != nil {
-		writeCode(w, browser.ErrInvalidInput, "请求体不是合法 JSON")
+		writeCode(c, browser.ErrInvalidInput, "请求体不是合法 JSON")
 		return
 	}
-	// 先按规则层同一套校验，免得拿明显非法的名字去打扰存储层。
 	if _, err := browser.ValidateProfileName(req.Name); err != nil {
-		writeCodeError(w, err)
+		writeCodeError(c, err)
 		return
 	}
 
-	resp, err := d.RenameProfile(projectID(r), profileID, req.Name)
+	resp, err := d.RenameProfile(projectID(c), profileID, req.Name)
 	if err != nil {
-		writeCodeError(w, err)
+		writeCodeError(c, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	c.JSON(http.StatusOK, resp)
 }
 
-func (d Deps) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
-	profileID := r.PathValue("id")
+func (d Deps) handleDeleteProfile(c *gin.Context) {
+	profileID := c.Param("id")
 	if profileID == "" {
-		writeCode(w, browser.ErrInvalidInput, "Profile 编号不能为空")
+		writeCode(c, browser.ErrInvalidInput, "Profile 编号不能为空")
 		return
 	}
 	if d.DeleteProfile == nil {
-		notImplemented(w, "Profile 删除")
+		notImplemented(c, "Profile 删除")
 		return
 	}
-	resp, err := d.DeleteProfile(projectID(r), profileID)
+	resp, err := d.DeleteProfile(projectID(c), profileID)
 	if err != nil {
-		writeCodeError(w, err)
+		writeCodeError(c, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	c.JSON(http.StatusOK, resp)
 }
 
 // ── 出口 ───────────────────────────────────────────────
@@ -242,17 +225,13 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	}
 }
 
-// writeCodeError 把业务层的 CodeError 翻成 HTTP。
-// 不用 browser.HTTPStatus：它没登记 tab_not_found / profile_not_found，会一律回 200。
-func writeCodeError(w http.ResponseWriter, err error) {
+func writeCodeError(c *gin.Context, err error) {
 	var ce *browser.CodeError
 	if errors.As(err, &ce) {
-		writeCode(w, ce.Code, ce.Message)
+		writeCode(c, ce.Code, ce.Message)
 		return
 	}
-	// 非 CodeError = 我们自己的 bug，按 500 处理（不属于契约里那五个业务状态）。
-	// 同样包成对象，形状与业务错误一致。
-	writeJSON(w, http.StatusInternalServerError, map[string]any{
+	c.JSON(http.StatusInternalServerError, map[string]any{
 		"error": map[string]any{
 			"code":      "INTERNAL",
 			"message":   "internal: " + err.Error(),
@@ -261,10 +240,9 @@ func writeCodeError(w http.ResponseWriter, err error) {
 	})
 }
 
-func writeCode(w http.ResponseWriter, code, message string) {
-	writeJSON(w, statusForCode(code), browser.NewErrorResp(code, message, "", "", nil))
+func writeCode(c *gin.Context, code, message string) {
+	c.JSON(statusForCode(code), browser.NewErrorResp(code, message, "", "", nil))
 }
-
 func statusForCode(code string) int {
 	switch code {
 	case browser.ErrSessionNotFound, browser.ErrTabNotFound, browser.ErrProfileNotFound:
@@ -280,11 +258,8 @@ func statusForCode(code string) int {
 	}
 }
 
-// notImplemented：路由已就位、依赖还没接。用 501 明确表示"还没做"，
-// 不用 200 + 假错误码（那会让调用方以为成功或以为业务失败）。
-// 注意：error 必须是对象，与 writeCode 保持同一形状 —— 否则前端要写两套解析。
-func notImplemented(w http.ResponseWriter, what string) {
-	writeJSON(w, http.StatusNotImplemented, map[string]any{
+func notImplemented(c *gin.Context, what string) {
+	c.JSON(http.StatusNotImplemented, map[string]any{
 		"error": map[string]any{
 			"code":      "NOT_IMPLEMENTED",
 			"message":   what + " 还没接:Deps 里对应字段为 nil。路由已就位,接上即可用。",
@@ -293,10 +268,6 @@ func notImplemented(w http.ResponseWriter, what string) {
 	})
 }
 
-// projectID 是"项目作用域"的唯一入口。
-// 现在没有鉴权层，一律返回空串，由 deps 实现方按"无项目"处理。
-// 鉴权层上线后只改这一个函数（从 token/claims 取），两个调用方一行都不用动。
-// 严禁改回 r.URL.Query().Get("project_id")：任何人改一个参数就能跨项目操作 Profile。
-func projectID(_ *http.Request) string {
+func projectID(_ *gin.Context) string {
 	return ""
 }
