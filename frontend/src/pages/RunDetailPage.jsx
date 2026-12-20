@@ -88,7 +88,9 @@ export default function RunDetailPage() {
 
   // 默认展示任务查询结果；切换样例时只替换传给预览组件的数据。
   let previewSession = run.session
-  let previewError = run.error
+  // Agent 受阻不代表浏览器启动失败。
+  const blocked = run.status === 'blocked'
+  let previewError = blocked ? null : run.error
 
   if (previewExample === 'starting') {
     previewSession = null
@@ -131,6 +133,7 @@ export default function RunDetailPage() {
               pending: '启动中',
               running: '运行中',
               paused: '已暂停',
+              blocked: '执行受阻',
               succeeded: '已完成',
               failed: '失败',
             })[run.status] || run.status}
@@ -170,6 +173,7 @@ export default function RunDetailPage() {
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">
         <BrowserPreview session={previewSession} error={previewError}
+          blocked={blocked && previewExample === 'current'}
           address={previewExample === 'current' ? run.startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
           {import.meta.env.DEV && (
@@ -181,6 +185,13 @@ export default function RunDetailPage() {
           <section className="run-information-section">
             <p className="section-eyebrow">任务</p>
             <h2>{run.goal || '浏览器任务'}</h2>
+            {blocked && (
+              <p className="inline-error">
+                {run.error?.message && run.error.message !== 'blocked'
+                  ? run.error.message
+                  : run.result?.outputs?.at(-1)?.summary || '任务执行受阻，请查看执行步骤。'}
+              </p>
+            )}
             <dl className="run-metadata">
               <dt>运行编号</dt><dd>{run.runId}</dd>
               {!isMockRun && 

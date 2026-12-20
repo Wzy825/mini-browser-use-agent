@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import {
-  Plus, RefreshCw, ChevronLeft, ChevronRight, ChevronDown, X, Play,
+  Plus, RefreshCw, ChevronLeft, ChevronRight, ChevronDown, X, Play, Trash2,
   UserRound, Table2, FileText, Braces, Clock3, SquarePlay, ShieldCheck,
 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { cases } from '../mocks/cases'
 import {
+  runsApi,
   useCreateRunMutation,
   useGetRunsQuery
 } from '../api/runsApi'
 import './CreateRunPage.css'
 
-const statusLabels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '已完成', failed: '失败' }
+const statusLabels = { pending: '启动中', running: '运行中', paused: '已暂停', blocked: '执行受阻', succeeded: '已完成', failed: '失败' }
 
 // 下拉选项仅用于本地样例，真实配置以后端接口为准。
 const formatIcons = {
@@ -87,8 +88,14 @@ export default function CreateRunPage() {
   const [validationError, setValidationError] = useState('')
   const error = validationError || (createError && (createError.message || '创建失败，请稍后重试'))
   const [filter, setFilter] = useState('all')
-  const [currentPage, setCurrentPage] = useState(1)
+  const [requestedPage, setCurrentPage] = useState(1)
   const pageSize = 10
+  // 从完整列表判断是否刷新，切换筛选或页码不会漏掉进行中的任务。
+  const { shouldPoll } = runsApi.endpoints.getRuns.useQueryState(undefined, {
+    selectFromResult: ({ data }) => ({
+      shouldPoll: data?.items?.some(run => ['pending', 'running', 'paused'].includes(run.status)),
+    }),
+  })
   // 获取任务列表，由 RTK Query 管理请求状态和缓存
   const {
     data,
@@ -96,12 +103,19 @@ export default function CreateRunPage() {
     isFetching,
     error: listError,
     refetch
-  } = useGetRunsQuery()
+  } = useGetRunsQuery(undefined, {
+    pollingInterval: shouldPoll ? 5000 : 0,
+    skipPollingIfUnfocused: true,
+    refetchOnFocus: true,
+    refetchOnMountOrArgChange: true,
+  })
   // 数据还没有返回时，使用空数组
   const runs = data?.items ?? []
   const visibleRuns = runs.filter(run => filter === 'all' || run.status === filter)
   
   const totalPages = Math.ceil(visibleRuns.length / pageSize)
+  // 轮询后筛选结果变少时，回到最后一个有效页。
+  const currentPage = Math.min(requestedPage, Math.max(1, totalPages))
   const pageNumbers = Array.from(
     {length: totalPages},
     (_, index) => index + 1
@@ -167,11 +181,7 @@ export default function CreateRunPage() {
         <div className="task-filters" aria-label="按任务状态筛选">
           {[
             ['all', '全部'],
-            ['pending', '启动中'],
-            ['running', '运行中'],
-            ['paused', '已暂停'],
-            ['succeeded', '已完成'],
-            ['failed', '失败'],
+            ...Object.entries(statusLabels),
           ].map(([value, label]) => (
             <button 
               key={value} 
@@ -205,7 +215,7 @@ export default function CreateRunPage() {
                 <th>发起人</th>
                 <th>运行时长</th>
                 <th>结果</th>
-                <th aria-label="操作"></th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -226,7 +236,14 @@ export default function CreateRunPage() {
                   <td>{run.durationText || '—'}</td>
                   <td className="muted">{{ succeeded: '成功', failed: '执行异常' }[run.status] || '—'}</td>
                   <td>
-                    <Link className="table-link" to={`/runs/${encodeURIComponent(run.runId)}`}>查看</Link>
+                    <div className="task-row-actions">
+                      <Link className="table-link" to={`/runs/${encodeURIComponent(run.runId)}`}>查看</Link>
+                      <span title="删除功能暂未开放">
+                        <button type="button" disabled aria-label="删除任务（暂未开放）">
+                          <Trash2 size={16} aria-hidden="true" />
+                        </button>
+                      </span>
+                    </div>
                   </td>
                 </tr>
               ))}
