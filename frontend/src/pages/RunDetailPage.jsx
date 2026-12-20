@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import BrowserPreview from '../components/BrowserPreview'
+import ApprovalPanel from '../components/ApprovalPanel'
+import { approvalFields, approvalMessages } from '../mocks/approvals'
 import { Link, useParams } from 'react-router-dom'
 import './RunDetailPage.css'
 import { runsApi, useGetRunQuery, useSubmitRunActionMutation } from '../api/runsApi'
@@ -170,6 +172,12 @@ export default function RunDetailPage() {
         <BrowserPreview session={previewSession} error={previewError}
           address={previewExample === 'current' ? run.startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
+          {import.meta.env.DEV && (
+            <details className="run-information-section approval-demo">
+              <summary>审批样例（仅预览）</summary>
+              <ApprovalPanel messages={approvalMessages} fields={approvalFields} />
+            </details>
+          )}
           <section className="run-information-section">
             <p className="section-eyebrow">任务</p>
             <h2>{run.goal || '浏览器任务'}</h2>
