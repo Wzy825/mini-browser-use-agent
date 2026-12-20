@@ -28,6 +28,14 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 通过 `GET /api/runs/{runId}/evaluation` 查询判定。实际标题来自按步号排序的最后一次成功观察或动作回执。状态尚未到达 `succeeded` 或 `failed`、缺少预期标题、成功运行缺少实际标题时返回 409 `EVALUATION_UNAVAILABLE`，前端可展示 `message`。有预期标题时，标题不符或执行失败均返回 200 和 `passed: false`。具体调用和复测见[后端接入说明](../backend/README.md#执行模块如何写入运行记录)。
 
+仅当运行失败且按步号排序的最后一步也失败时，响应包含 `failed_step` 和 `evidence`。标题不符、没有步骤或末步成功时均不关联失败证据。原有 `reason` 字段保持不变。
+
+| `evidence` 字段 | 取值规则 |
+| --- | --- |
+| `action`、`error_code` | 失败步骤的操作类型和错误码，缺失的字段省略。 |
+| `screenshot_id`、`screenshot` | 取同一运行、会话和步号下最先登记的截图。返回产物编号和可用的 `source_ref`，不返回本地路径。无公开引用时只返回编号，无截图时两项均省略。 |
+| `recording_ref`、`recording_offset_ms` | 与该步骤的回放接口使用同一录像和毫秒偏移，0 表示录像起点。无录像或无法定位时两项均省略，不影响判定。 |
+
 `GET /runs/{runId}`，由罗权负责。查到任务返回 HTTP 200，找不到返回 HTTP 404 与 `RUN_NOT_FOUND`。请求失败由 HTTP 状态表示，任务执行失败由响应体里的任务状态表示。
 
 | 情形 | 响应要点 | 页面表现 |
