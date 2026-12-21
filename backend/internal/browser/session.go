@@ -206,6 +206,17 @@ func (s *Session) Reason() string {
 	return s.reason
 }
 
+// CaptureScreenshot 直接截取当前视口，避免复用导航前的实时预览帧。
+func (s *Session) CaptureScreenshot(ctx context.Context) ([]byte, error) {
+	var result struct {
+		Data []byte `json:"data"`
+	}
+	err := s.cdp.Call(ctx, s.pageSID, "Page.captureScreenshot", map[string]any{
+		"format": "jpeg", "quality": 80, "captureBeyondViewport": false,
+	}, &result)
+	return result.Data, err
+}
+
 func (s *Session) PageSession() string { return s.pageSID }
 func (s *Session) PageTarget() string  { return s.pageID }
 func (s *Session) CDP() *cdp.Client    { return s.cdp }

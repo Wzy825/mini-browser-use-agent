@@ -23,7 +23,7 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 ## 运行详情查询接口
 
-默认服务把同一个 SQLite 仓库传给任务服务和 `server.Deps.History`。任务创建后即可查询时间轴。通过本服务的会话和动作接口执行时，浏览器回执自动进入任务详情与评测查询。独立 Python Worker 目前仍使用 MockBrowser，需由执行侧接入真实浏览器接口才会产生这些回执。
+默认服务把同一个 SQLite 仓库传给任务服务和 `server.Deps.History`。任务创建后即可查询时间轴。Python 执行模块通过 `BrowserToolsClient` 调用会话和动作接口，浏览器回执自动进入任务详情与评测查询。
 
 要使用模拟记录，在 `backend` 目录执行 `go run ./cmd/api -demo`，确保监听端口空闲。该模式跳过 SQLite、RabbitMQ 和浏览器初始化，只提供健康检查和四个只读查询，包含同一会话 `session_001` 的两次运行。文件和录像仅提供模拟元数据，没有下载或播放服务。当前仅供本地联调，尚未接入用户鉴权。
 
@@ -93,7 +93,22 @@ Invoke-RestMethod "$run/evaluation"
 4. Worker 先发送 running，待所有回执返回再发送 completed 或 failed。按步号取最后一次成功的 observe、open 或 click 返回的页面标题。成功任务缺少该标题时返回 409，不回退到更早的页面或从 Agent 的结果文本猜测标题。失败步的错误码、消息和重试标记随时间轴保存。任务错误消息与末步一致时，详情使用该步的具体错误码。
 5. 动作回执可带 screenshot 或 download 类型的 `artifacts`。文件提供方也可以调用 `repo.RegisterStepArtifact(ctx, runID, sessionID, step, kind, ref)` 补登记，录像完成后调用 `repo.RegisterRecording(ctx, runID, sessionID, recording)`。引用限无凭据、无查询串和片段的 HTTP(S) 地址或站内绝对路径。文件提供方负责保证可读取，评测服务仅保存引用，不代取、不合成录像。产物查询通过 `source_ref` 返回地址。
 
-首次启动自动新增 `run_expectations`、`run_step_details`、`run_assets`，保留已有任务和步骤。升级前可在停服后备份 SQLite 文件。回退旧版本时保留新增表即可，旧代码不会读它们。
+首次启动自动补建 `run_expectations`、`run_step_details`、`run_assets` 和 `run_screenshots`，保留已有任务和步骤。升级前可在停服后备份 SQLite 文件。回退旧版本可保留新增表，旧服务无法提供新截图的读取接口。
+
+### 保存失败截图
+
+默认关闭。在可信本地环境启动正式服务前设置 `$env:MBA_CAPTURE_FAILURES='1'`。截图可能包含页面隐私，当前接口没有用户鉴权。关闭采集只影响新步骤，历史图片仍可读取，随对应产物删除而清除。数据库和备份都应按敏感数据保管。
+
+开启后，服务在保存失败的 observe、open 或 click 回执后，通过 Chrome 截取当前视口。已有截图时保留原引用。单张 JPEG 上限 4 MiB，采集与归档共用 3 秒超时。截图失败会记录日志，原始步骤错误照常返回。为避免下一步改变页面，同一会话的并发 observe 或 act 返回 409 `RUN_CONFLICT`，请按顺序调用。
+
+通过 `/api/runs/{runId}/artifacts` 返回的 `source_ref` 读取图片。末步失败且评测可用时，`evidence.screenshot` 指向同一地址。成功执行但标题不符不会触发截图。演示模式不采集图片。
+
+在 `backend` 目录运行以下命令，会用临时数据库和无头 Chrome 验证会话结束后图片仍能解码、运行隔离和写入回滚。测试直接传入 Worker 状态，无需模型和 RabbitMQ。
+
+```powershell
+$env:MBA_TEST_CHROME='1'
+go test -count=1 -v ./internal/server -run 'FailureScreenshot|ExclusiveStep'
+```
 
 ### 验证与批量评测
 

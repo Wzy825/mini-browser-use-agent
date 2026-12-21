@@ -152,6 +152,9 @@ func (d Deps) handleObserve(c *gin.Context) {
 			writeHistoryError(c.Writer, saveErr)
 			return
 		}
+		if d.CaptureFailures && (err != nil || snap.Error != nil) {
+			d.captureFailure(c.Request.Context(), s, req.RunID, req.StepNo)
+		}
 	}
 	if err != nil {
 		writeCodeError(c, err)
@@ -205,6 +208,9 @@ func (d Deps) handleAct(c *gin.Context) {
 		if err := d.recordAction(c.Request.Context(), id, req, resp, time.Now().UTC()); err != nil {
 			writeHistoryError(c.Writer, err)
 			return
+		}
+		if d.CaptureFailures && resp.Status == browser.ActFailed && !hasScreenshot(resp.Artifacts) {
+			d.captureFailure(c.Request.Context(), s, req.RunID, req.StepNo)
 		}
 	} else if err := resp.Validate(); err != nil {
 		writeCodeError(c, err)
