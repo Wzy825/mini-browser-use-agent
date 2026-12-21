@@ -36,8 +36,11 @@ type Session struct {
 
 	stopOnce  sync.Once
 	obsMu     sync.Mutex
-	elemByID  map[string]int
-	liveMu    sync.Mutex // ← 新增
+	elemByID  map[string]int  // 当前这批编号 → backendNodeId
+	elemSeq   int             // 会话内单调编号，跨 observe 不复用
+	knownIDs  map[string]bool // 历史发过的编号：不在当前表里但出现过 → stale
+	elemAt    time.Time       // 最近一次 observe 时间（stale_after_ms 用）
+	liveMu    sync.Mutex
 	liveSubs  map[chan []byte]struct{}
 	lastFrame []byte
 }
