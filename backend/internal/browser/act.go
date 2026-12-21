@@ -58,13 +58,25 @@ func (s *Session) actOpen(ctx context.Context, resp ActResp, a Action) (ActResp,
 
 // actClick：编号 → 对应节点 → 滚动到可见位置 → 取得中心点 → 按下并抬起 → 比较前后页面。
 func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp, error) {
-	// ① 先用【上一次 observe】的映射，把编号查成 backendNodeId
+	// ① 用【上一次 observe】的映射把编号查成 backendNodeId；过期 → stale，不认识 → not_found
 	s.obsMu.Lock()
 	nodeID, ok := s.elemByID[a.ElementID]
+	known := s.knownIDs[a.ElementID]
+	at := s.elemAt
 	s.obsMu.Unlock()
 	if !ok {
+		if known {
+			resp.Status = ActFailed
+			resp.Error = NewActionError(ErrStaleElement, "元素编号已过期，请重新 observe: "+a.ElementID)
+			return resp, nil
+		}
 		resp.Status = ActFailed
-		resp.Error = NewActionError(ErrNotFound, "元素编号不存在或已过期: "+a.ElementID)
+		resp.Error = NewActionError(ErrNotFound, "元素编号不存在: "+a.ElementID)
+		return resp, nil
+	}
+	if time.Since(at) > time.Duration(DefaultStaleAfterMS)*time.Millisecond {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrStaleElement, "元素编号已过期，请重新 observe: "+a.ElementID)
 		return resp, nil
 	}
 
