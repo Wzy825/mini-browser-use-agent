@@ -7,7 +7,7 @@ import CasePreview from '../components/CasePreview'
 import './HomePage.css'
 
 const categories = ['全部', ...new Set(cases.map(item => item.category))]
-const labels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '运行完成', failed: '失败', blocked: '受阻' }
+const labels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '运行完成', failed: '失败', blocked: '执行受阻' }
 
 function RecentRun() {
   // 与任务列表共享缓存，回到首页时重新确认任务状态。

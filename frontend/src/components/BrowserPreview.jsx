@@ -125,7 +125,7 @@ function PreviewStream({ previewUrl, sessionId, onRetry }) {
   )
 }
 
-export default function BrowserPreview({ session, error, address }) {
+export default function BrowserPreview({ session, error, address, blocked = false }) {
   const [attempt, setAttempt] = useState(0)
   const isFailed = Boolean(error) || session?.status === 'failed'
   const isReady = !isFailed && session?.status === 'ready'
@@ -138,6 +138,8 @@ export default function BrowserPreview({ session, error, address }) {
   if (isFailed) {
     title = '浏览器启动失败'
     description = error?.message ?? '浏览器会话启动失败'
+  } else if (blocked) {
+    title = '任务执行受阻，暂无实时画面'
   } else if (isReady) {
     title = '浏览器会话已就绪'
   }
