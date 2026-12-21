@@ -1,6 +1,50 @@
 package evaluation
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestFailureEvidence(t *testing.T) {
+	at := time.Unix(123, 0)
+	run := RunSnapshot{
+		TitleCase: TitleCase{RunID: "r", Status: "failed", Expected: "Sales"},
+		Steps: []StepEvent{
+			{RunID: "r", SessionID: "s", StepNo: 2, Action: "click", Status: "failed", OccurredAt: at},
+			{RunID: "r", SessionID: "s", StepNo: 1, Action: "open", Status: "succeeded"},
+		},
+		Artifacts: []Artifact{
+			{ID: "other", ArtifactInput: ArtifactInput{RunID: "other", SessionID: "s", StepNo: 2, Kind: ArtifactScreenshot}},
+			{ID: "session", ArtifactInput: ArtifactInput{RunID: "r", SessionID: "other", StepNo: 2, Kind: ArtifactScreenshot}},
+			{ID: "early", ArtifactInput: ArtifactInput{RunID: "r", SessionID: "s", StepNo: 1, Kind: ArtifactScreenshot}},
+			{ID: "file", ArtifactInput: ArtifactInput{RunID: "r", SessionID: "s", StepNo: 2, Kind: ArtifactDownload}},
+		},
+		Recording: Recording{Ref: "/run.mp4", StartedAt: at},
+	}
+	v, err := run.JudgeTitle()
+	if err != nil || v.Evidence == nil || v.Evidence.ScreenshotID != "" || v.Evidence.ErrorCode != "" ||
+		v.Evidence.RecordingOffsetMS == nil || *v.Evidence.RecordingOffsetMS != 0 {
+		t.Fatalf("录像起点或产物归属错误：%+v %v", v.Evidence, err)
+	}
+
+	// 录像时间异常时仍可展示截图，不能用本地路径替代公开引用。
+	run.Recording.StartedAt = at.Add(time.Second)
+	shot := ArtifactInput{RunID: "r", SessionID: "s", StepNo: 2, Kind: ArtifactScreenshot, Path: "private.png"}
+	run.Artifacts = append(run.Artifacts, Artifact{ID: "first", ArtifactInput: shot}, Artifact{ID: "second", ArtifactInput: shot})
+	v, err = run.JudgeTitle()
+	if err != nil || v.Passed || v.FailedStep != 2 || v.Evidence == nil || v.Evidence.ScreenshotID != "first" ||
+		v.Evidence.Screenshot != "" || v.Evidence.RecordingRef != "" || v.Evidence.RecordingOffsetMS != nil {
+		t.Fatalf("录像异常时的失败证据：%+v %v", v.Evidence, err)
+	}
+
+	// 重试成功后发生任务级错误，不能归因于先前失败的步骤。
+	run.Steps = append(run.Steps, StepEvent{RunID: "r", SessionID: "s", StepNo: 3, Status: "succeeded"})
+	run.Failure = "worker stopped"
+	v, err = run.JudgeTitle()
+	if err != nil || v.FailedStep != 0 || v.Evidence != nil || v.Reason != run.Failure {
+		t.Fatalf("任务级失败被错误关联：%+v %v", v, err)
+	}
+}
 
 func TestEvaluateBatch(t *testing.T) {
 	// 准备四条模拟任务。

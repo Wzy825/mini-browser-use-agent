@@ -35,7 +35,8 @@ func TestBatch(t *testing.T) {
 		case "/api/runs/r1/evaluation":
 			fmt.Fprint(w, `{"run_id":"r1","status":"succeeded","expected":"A","actual":"A","passed":true}`)
 		case "/api/runs/r2/evaluation":
-			fmt.Fprint(w, `{"run_id":"r2","status":"failed","expected":"A","passed":false,"reason":"timeout","failed_step":2}`)
+			fmt.Fprint(w, `{"run_id":"r2","status":"failed","expected":"A","passed":false,"reason":"timeout","failed_step":2,
+				"evidence":{"action":"click","error_code":"timeout","screenshot_id":"a2","screenshot":"/fail.png","recording_ref":"/run.mp4","recording_offset_ms":0}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -50,6 +51,15 @@ func TestBatch(t *testing.T) {
 	if err != nil || report.Passed != 1 || report.PassRate != 0.5 || len(report.Results) != 2 || report.Results[1].FailedStep != 2 || report.Results[1].Reason != "timeout" {
 		t.Fatal(report, err)
 	}
+	checkEvidence := func(report evaluation.Summary) {
+		t.Helper()
+		e := report.Results[1].Evidence
+		if e == nil || e.Action != "click" || e.ErrorCode != "timeout" || e.ScreenshotID != "a2" ||
+			e.Screenshot != "/fail.png" || e.RecordingRef != "/run.mp4" || e.RecordingOffsetMS == nil || *e.RecordingOffsetMS != 0 {
+			t.Fatalf("批量评测丢失失败证据：%+v", e)
+		}
+	}
+	checkEvidence(report)
 	if _, err := batch(ctx, api.URL, []runs.CreateRunRequest{c}, 100*time.Millisecond, time.Second); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
@@ -80,6 +90,7 @@ func TestBatch(t *testing.T) {
 		out.PassRate != 0.5 || out.Results[1].FailedStep != 2 || out.Results[1].Reason != "timeout" {
 		t.Fatal(buf.String())
 	}
+	checkEvidence(out.Summary)
 }
 
 func TestWriteReport(t *testing.T) {
