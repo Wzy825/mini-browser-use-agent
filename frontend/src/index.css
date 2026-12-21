@@ -274,6 +274,18 @@ h3 {
   background-color: #efefef;
 }
 
+.status-dot--blocked,
+.status-badge--blocked
+{
+  --status-color: #e66b14;
+}
+
+.status-badge--blocked
+{
+  color: #a54309;
+  background-color: #ffebd9;
+}
+
 .status-dot--failed,
 .status-badge--failed
 {

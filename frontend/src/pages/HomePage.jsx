@@ -2,19 +2,21 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Plus } from 'lucide-react'
 import { cases } from '../mocks/cases'
-import { listRuns } from '../services/runs'
+import { useGetRunsQuery } from '../api/runsApi'
 import CasePreview from '../components/CasePreview'
 import './HomePage.css'
 
 const categories = ['全部', ...new Set(cases.map(item => item.category))]
-const labels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '运行完成', failed: '失败' }
+const labels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '运行完成', failed: '失败', blocked: '执行受阻' }
 
 function RecentRun() {
-  // 本地创建的任务有时间戳，演示数据没有。优先展示最近创建的任务。
-  const [run] = useState(() => {
-    const runs = listRuns()
-    return runs.find(item => item.createdAt) ?? runs.find(item => item.status === 'succeeded')
+  // 与任务列表共享缓存，回到首页时重新确认任务状态。
+  const { data, isLoading, isFetching, error, refetch } = useGetRunsQuery(undefined, {
+    refetchOnMountOrArgChange: true,
   })
+  const runs = data?.items ?? []
+  // 后端按创建时间倒序返回。Mock 样例排在前面，优先找有创建时间的任务。
+  const run = runs.find(item => item.createdAt) ?? runs.find(item => item.status === 'succeeded') ?? runs[0]
 
   return (
     <section className="recent-run">
@@ -22,9 +24,16 @@ function RecentRun() {
         <h2>最近运行</h2>
         <Link to="/runs">查看全部 <ArrowRight size={16} /></Link>
       </div>
-      {run ? (
+      {isLoading && <p role="status">正在加载最近运行记录…</p>}
+      {error && (
+        <p role="alert">
+          {run ? '更新失败，当前显示上次的记录。' : '最近运行记录加载失败。'}
+          <button className="table-link" onClick={() => refetch()} disabled={isFetching}>重试</button>
+        </p>
+      )}
+      {run && (
         <div className="recent-entry">
-          <span className={`status-badge status-badge--${run.status}`}>{labels[run.status]}</span>
+          <span className={`status-badge status-badge--${run.status}`}>{labels[run.status] || run.status}</span>
           <strong>{run.title || run.goal}</strong>
           <span>{run.createdAt ? new Date(run.createdAt).toLocaleString('zh-CN') : '示例任务'}</span>
           <span>时长 {run.durationText || '—'}</span>
@@ -32,7 +41,8 @@ function RecentRun() {
             {run.status === 'succeeded' ? '查看结果' : '查看详情'}
           </Link>
         </div>
-      ) : <p>暂无运行记录</p>}
+      )}
+      {!isLoading && !error && !run && <p>暂无运行记录</p>}
     </section>
   )
 }

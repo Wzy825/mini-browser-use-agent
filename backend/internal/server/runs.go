@@ -103,14 +103,11 @@ func evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot
 		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "没有可核对的页面标题")
 		return
 	}
-	verdict, err := evaluation.JudgeTitle(run.TitleCase, run.Steps)
+	verdict, err := run.JudgeTitle()
 	if err != nil {
 		log.Printf("judge title: %v", err)
 		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "当前运行暂不能评测")
 		return
-	}
-	if verdict.Status == "failed" && verdict.FailedStep == 0 && run.Failure != "" {
-		verdict.Reason = run.Failure
 	}
 	writeJSON(w, http.StatusOK, verdict)
 }

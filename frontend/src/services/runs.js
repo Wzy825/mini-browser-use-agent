@@ -34,7 +34,15 @@ export function submitRunAction(runId, action) {
     return runsApi.submitRunAction(runId, action)
 }
 
-//查询任务列表
-export function listRuns() {
-    return runsMock.listRuns()
+//获取任务列表，根据环境变量选择数据来源
+export async function fetchRuns() {
+    if (useMock) {
+        const items = runsMock.listRuns()
+        return {
+            total: items.length,
+            items,
+        }
+    }
+
+    return runsApi.listRuns()
 }

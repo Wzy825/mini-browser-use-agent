@@ -86,10 +86,14 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	// Agent 执行路由
 	if d.Runs != nil {
 		r.POST("/runs", d.Runs.CreateRun)
+		r.GET("/runs", d.Runs.ListRuns)
 		r.GET("/runs/:runId", d.Runs.GetRun)
 	} else {
 		r.POST("/runs", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
+		})
+		r.GET("/runs", func(c *gin.Context) {
+			notImplemented(c.Writer, "Agent Run")
 		})
 		r.GET("/runs/:runId", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
