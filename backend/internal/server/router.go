@@ -93,7 +93,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 			notImplemented(c, "Agent Run")
 		})
 		r.GET("/runs", func(c *gin.Context) {
-			notImplemented(c.Writer, "Agent Run")
+			notImplemented(c, "Agent Run")
 		})
 		r.GET("/runs/:runId", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
