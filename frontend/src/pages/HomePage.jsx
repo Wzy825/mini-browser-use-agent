@@ -4,10 +4,10 @@ import { ArrowRight, Plus } from 'lucide-react'
 import { cases } from '../mocks/cases'
 import { useGetRunsQuery } from '../api/runsApi'
 import CasePreview from '../components/CasePreview'
+import RunStatusBadge from '../components/RunStatusBadge'
 import './HomePage.css'
 
 const categories = ['全部', ...new Set(cases.map(item => item.category))]
-const labels = { pending: '启动中', running: '运行中', paused: '已暂停', succeeded: '运行完成', failed: '失败', blocked: '执行受阻' }
 
 function RecentRun() {
   // 与任务列表共享缓存，回到首页时重新确认任务状态。
@@ -33,7 +33,7 @@ function RecentRun() {
       )}
       {run && (
         <div className="recent-entry">
-          <span className={`status-badge status-badge--${run.status}`}>{labels[run.status] || run.status}</span>
+          <RunStatusBadge status={run.status} />
           <strong>{run.title || run.goal}</strong>
           <span>{run.createdAt ? new Date(run.createdAt).toLocaleString('zh-CN') : '示例任务'}</span>
           <span>时长 {run.durationText || '—'}</span>

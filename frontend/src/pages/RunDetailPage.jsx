@@ -3,6 +3,8 @@ import BrowserPreview from '../components/BrowserPreview'
 import ApprovalPanel from '../components/ApprovalPanel'
 import { approvalFields, approvalMessages } from '../mocks/approvals'
 import { Link, useParams } from 'react-router-dom'
+import RunStatusBadge from '../components/RunStatusBadge'
+import { POLLING_STATUSES } from '../constants/runStatus'
 import './RunDetailPage.css'
 import { runsApi, useGetRunQuery, useSubmitRunActionMutation } from '../api/runsApi'
 import {Button, Space, Divider} from 'antd'
@@ -53,7 +55,7 @@ export default function RunDetailPage() {
 
   // 只读缓存来决定轮询间隔，这个 Hook 本身不会发请求。
   const { currentData, error: queryError } = runsApi.endpoints.getRun.useQueryState(runId)
-  const shouldPoll = ['pending', 'running', 'paused'].includes(currentData?.status)
+  const shouldPoll = POLLING_STATUSES.includes(currentData?.status)
     && queryError?.status !== 404
 
   // 首次进入立即查询。任务结束后间隔变为 0，离开详情页时自动取消订阅。
@@ -128,16 +130,7 @@ export default function RunDetailPage() {
 
           <h1>Mini Browser Use Agent</h1>
 
-          <span className={`status-badge status-badge--${run.status}`}>
-            {({
-              pending: '启动中',
-              running: '运行中',
-              paused: '已暂停',
-              blocked: '执行受阻',
-              succeeded: '已完成',
-              failed: '失败',
-            })[run.status] || run.status}
-          </span>
+          <RunStatusBadge status={run.status} />
 
           {/* 垂直分割线 */}
           <Divider orientation="vertical" />
