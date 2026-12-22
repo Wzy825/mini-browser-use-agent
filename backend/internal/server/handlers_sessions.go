@@ -187,7 +187,8 @@ func (d Deps) handleAct(c *gin.Context) {
 	}
 
 	if d.History != nil {
-		if req.StepNo > math.MaxInt32 || (req.Action.Type != browser.ActionOpen && req.Action.Type != browser.ActionClick) {
+		if req.StepNo > math.MaxInt32 || (req.Action.Type != browser.ActionOpen &&
+			req.Action.Type != browser.ActionClick && req.Action.Type != browser.ActionType) {
 			writeCode(c, browser.ErrInvalidInput, "步号超出范围或动作暂不支持")
 			return
 		}
@@ -253,27 +254,37 @@ func (d Deps) handleLive(c *gin.Context) {
 	frames := s.SubscribeLive()
 	defer s.UnsubscribeLive(frames)
 
-	writeFrame := func(jpg []byte) error {
+	writeFrame := func(f browser.LiveFrame, repeat bool) error {
 		seq++
 		flags := uint16(0)
 		if seq == 1 {
-			flags |= 1 // 第一帧必须是关键帧
+			flags |= 1 // 首帧必须是关键帧
 		}
-		buf := make([]byte, 16+len(jpg))
+		if repeat {
+			flags |= 2 // FlagRepeat：保活重发
+		}
+		buf := make([]byte, 16+len(f.JPG))
 		buf[0] = 'F'
 		buf[1] = 1
 		binary.BigEndian.PutUint16(buf[2:4], flags)
 		binary.BigEndian.PutUint32(buf[4:8], seq)
-		binary.BigEndian.PutUint64(buf[8:16], uint64(time.Now().UnixMilli()))
-		copy(buf[16:], jpg)
+		ts := f.Captured
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		binary.BigEndian.PutUint64(buf[8:16], uint64(ts.UnixMilli()))
+		copy(buf[16:], f.JPG)
 		return conn.WriteMessage(websocket.BinaryMessage, buf)
 	}
 
+	lastSent := time.Time{}
+
 	// 首帧补发：连上时已经有帧就立刻发，静态页面可能不会再出新帧
-	if jpg := s.LastFrame(); len(jpg) > 0 {
-		if err := writeFrame(jpg); err != nil {
+	if f, ok := s.LastFrame(); ok {
+		if err := writeFrame(f, false); err != nil {
 			return
 		}
+		lastSent = time.Now()
 	}
 
 	done := make(chan struct{})
@@ -293,15 +304,25 @@ func (d Deps) handleLive(c *gin.Context) {
 		select {
 		case <-done:
 			return
-		case jpg := <-frames:
-			if err := writeFrame(jpg); err != nil {
+		case f := <-frames:
+			if err := writeFrame(f, false); err != nil {
 				return
 			}
+			lastSent = time.Now()
 		case <-tk.C:
 			s.Touch()
 			if s.State() != browser.SessionRunning {
 				_ = conn.WriteJSON(map[string]any{"type": "closed", "state": s.State()})
 				return
+			}
+			// 保活：1 秒没发过帧就重发最近一帧（FlagRepeat）
+			if time.Since(lastSent) >= time.Second {
+				if f, ok := s.LastFrame(); ok {
+					if err := writeFrame(f, true); err != nil {
+						return
+					}
+					lastSent = time.Now()
+				}
 			}
 		}
 	}

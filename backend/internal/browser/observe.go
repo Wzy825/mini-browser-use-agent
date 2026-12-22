@@ -18,7 +18,10 @@ type axNode struct {
 	Ignored          bool   `json:"ignored"`
 	BackendDOMNodeID int    `json:"backendDOMNodeId"`
 	FrameID          string `json:"frameId"`
-	Role             struct {
+	Value            struct {
+		Value any `json:"value"`
+	} `json:"value"`
+	Role struct {
 		Value string `json:"value"`
 	} `json:"role"`
 	Name struct {
@@ -171,6 +174,9 @@ func (s *Session) appendElements(ctx context.Context, nodes []axNode,
 					el.Checked = &v
 				}
 			}
+		}
+		if v, ok := node.Value.Value.(string); ok {
+			el.Value = v
 		}
 		*out = append(*out, el)
 	}

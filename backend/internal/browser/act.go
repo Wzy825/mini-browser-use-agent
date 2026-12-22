@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Act 执行动作。最小版只支持 open 和 click。
+// Act 执行动作。当前支持 open / click / type。
 func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 	if s.State() != SessionRunning {
 		return ActResp{}, NewCodeError(ErrSessionNotReady, "会话不在运行中: "+s.State())
@@ -24,14 +24,83 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 		return s.actOpen(ctx, resp, req.Action)
 	case ActionClick:
 		return s.actClick(ctx, resp, req.Action)
+	case ActionType:
+		return s.actType(ctx, resp, req.Action)
 	default:
 		return ActResp{}, NewCodeError(ErrInvalidInput,
-			"当前只支持 open 和 click，收到: "+req.Action.Type)
+			"当前只支持 open / click / type，收到: "+req.Action.Type)
 	}
 }
 
-// actOpen：导航到一个地址，等加载完，再读一次页面。
+// resolveElement 把会话内编号查成 backendNodeId；过期 → stale，没见过 → not_found。
+func (s *Session) resolveElement(id string) (int, *ActionError) {
+	s.obsMu.Lock()
+	nodeID, ok := s.elemByID[id]
+	known := s.knownIDs[id]
+	at := s.elemAt
+	s.obsMu.Unlock()
+	if !ok {
+		if known {
+			return 0, NewActionError(ErrStaleElement, "元素编号已过期，请重新 observe: "+id)
+		}
+		return 0, NewActionError(ErrNotFound, "元素编号不存在: "+id)
+	}
+	if time.Since(at) > time.Duration(DefaultStaleAfterMS)*time.Millisecond {
+		return 0, NewActionError(ErrStaleElement, "元素编号已过期，请重新 observe: "+id)
+	}
+	return nodeID, nil
+}
+
+func (s *Session) resetNetState() {
+	s.mu.Lock()
+	s.netStatus = 0
+	s.netErrText = ""
+	s.mainRequestID = ""
+	s.mu.Unlock()
+}
+
+func (s *Session) netState() (int, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.netStatus, s.netErrText
+}
+
+// navError 把导航结果归因成具体码；failed=false 表示页面正常加载。
+func navError(curURL string, status int, errText string) (code, message string, failed bool) {
+	if strings.HasPrefix(curURL, "chrome-error://") {
+		return mapNavErrText(errText)
+	}
+	switch {
+	case status == 401:
+		return ErrNavLoginRequired, "目标页面需要登录（HTTP 401）", true
+	case status == 403:
+		return ErrNavWAF, "目标页面拒绝访问（HTTP 403，可能被 WAF 拦截）", true
+	case status >= 400:
+		return ErrNavigationFailed, fmt.Sprintf("目标页面返回 HTTP %d", status), true
+	}
+	return "", "", false
+}
+
+func mapNavErrText(errText string) (string, string, bool) {
+	switch {
+	case strings.Contains(errText, "ERR_CERT") || strings.Contains(errText, "ERR_SSL"):
+		return ErrNavTLS, "HTTPS 证书校验失败: " + errText, true
+	case strings.Contains(errText, "ERR_NAME") || strings.Contains(errText, "ERR_DNS"):
+		return ErrNavDNS, "域名解析失败: " + errText, true
+	case strings.Contains(errText, "TIMED_OUT") || strings.Contains(errText, "ERR_TIMEOUT"):
+		return ErrNavTimeout, "导航超时: " + errText, true
+	case errText != "":
+		return ErrNavigationFailed, "导航失败: " + errText, true
+	default:
+		return ErrNavigationFailed, "导航失败（未知原因）", true
+	}
+}
+
+// actOpen：导航到一个地址，等加载完；失败按导航错误分码。
 func (s *Session) actOpen(ctx context.Context, resp ActResp, a Action) (ActResp, error) {
+	s.resetNetState()
+	s.ClearLastFrame() // 切页清画面
+
 	if err := s.cdp.Call(ctx, s.pageSID, "Page.navigate",
 		map[string]any{"url": a.URL}, nil); err != nil {
 		resp.Status = ActFailed
@@ -40,6 +109,24 @@ func (s *Session) actOpen(ctx context.Context, resp ActResp, a Action) (ActResp,
 	}
 
 	s.waitReady(ctx, 10*time.Second)
+
+	var curURL string
+	var r struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "Runtime.evaluate", map[string]any{
+		"expression": "location.href", "returnByValue": true,
+	}, &r); err == nil {
+		curURL = r.Result.Value
+	}
+	status, errText := s.netState()
+	if code, msg, failed := navError(curURL, status, errText); failed {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(code, msg)
+		return resp, nil
+	}
 
 	snap, err := s.Observe(ctx, resp.StepNo)
 	if err != nil {
@@ -56,31 +143,15 @@ func (s *Session) actOpen(ctx context.Context, resp ActResp, a Action) (ActResp,
 	return resp, nil
 }
 
-// actClick：编号 → 对应节点 → 滚动到可见位置 → 取得中心点 → 按下并抬起 → 比较前后页面。
+// actClick：编号 → 节点 → 滚入视口 → 中心点 → 命中测试 → 鼠标事件 → 前后比较。
 func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp, error) {
-	// ① 用【上一次 observe】的映射把编号查成 backendNodeId；过期 → stale，不认识 → not_found
-	s.obsMu.Lock()
-	nodeID, ok := s.elemByID[a.ElementID]
-	known := s.knownIDs[a.ElementID]
-	at := s.elemAt
-	s.obsMu.Unlock()
-	if !ok {
-		if known {
-			resp.Status = ActFailed
-			resp.Error = NewActionError(ErrStaleElement, "元素编号已过期，请重新 observe: "+a.ElementID)
-			return resp, nil
-		}
+	nodeID, ae := s.resolveElement(a.ElementID)
+	if ae != nil {
 		resp.Status = ActFailed
-		resp.Error = NewActionError(ErrNotFound, "元素编号不存在: "+a.ElementID)
-		return resp, nil
-	}
-	if time.Since(at) > time.Duration(DefaultStaleAfterMS)*time.Millisecond {
-		resp.Status = ActFailed
-		resp.Error = NewActionError(ErrStaleElement, "元素编号已过期，请重新 observe: "+a.ElementID)
+		resp.Error = ae
 		return resp, nil
 	}
 
-	// ② 点击前的快照（同时会刷新 elemByID，但 nodeID 已经拿到手了）
 	before, err := s.Observe(ctx, resp.StepNo)
 	if err != nil {
 		resp.Status = ActFailed
@@ -88,7 +159,6 @@ func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp
 		return resp, nil
 	}
 
-	// ③ 滚进视口（节点已被移除会报错 → stale）
 	if err := s.cdp.Call(ctx, s.pageSID, "DOM.scrollIntoViewIfNeeded",
 		map[string]any{"backendNodeId": nodeID}, nil); err != nil {
 		resp.Status = ActFailed
@@ -96,7 +166,6 @@ func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp
 		return resp, nil
 	}
 
-	// ④ 取盒子算中心点
 	x, y, err := s.elementCenter(ctx, nodeID)
 	if err != nil {
 		resp.Status = ActFailed
@@ -104,7 +173,20 @@ func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp
 		return resp, nil
 	}
 
-	// ⑤ 按下 + 抬起（缺一个就不算点击）
+	hit, err := s.hitTest(ctx, nodeID, x, y)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrTargetHidden, "命中测试失败: "+err.Error())
+		return resp, nil
+	}
+	if !hit.OK {
+		resp.Status = ActFailed
+		resp.Error = NewCoveredError("点击目标被遮挡: "+hit.Role+" "+hit.Name, ElementRef{
+			ID: hit.ID, Role: hit.Role, Name: hit.Name,
+		})
+		return resp, nil
+	}
+
 	for _, typ := range []string{"mousePressed", "mouseReleased"} {
 		if err := s.cdp.Call(ctx, s.pageSID, "Input.dispatchMouseEvent", map[string]any{
 			"type": typ, "x": x, "y": y, "button": "left", "clickCount": 1,
@@ -115,7 +197,6 @@ func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp
 		}
 	}
 
-	// ⑥ 给页面一点反应时间，再读一次
 	s.waitReady(ctx, 3*time.Second)
 	after, err := s.Observe(ctx, resp.StepNo)
 	if err != nil {
@@ -124,20 +205,134 @@ func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp
 		return resp, nil
 	}
 
-	// ⑦ 三态判定：URL 变了 = navigated；页面内容变了 = changed；都没变 = no_change
-	switch {
-	case before.URL != after.URL:
-		resp.Change = ChangeNavigated
-	case digestOf(before) != digestOf(after):
-		resp.Change = ChangeChanged
-	default:
-		resp.Change = ChangeNoChange
-	}
 	resp.Status = ActOK
+	resp.Change = changeOf(before, after)
 	resp.URL = after.URL
 	resp.Title = after.Title
 	resp.Observed = after
 	return resp, nil
+}
+
+// actType：编号 → 节点 → focus → 全选 → insertText → 末字符 key → 前后比较。
+func (s *Session) actType(ctx context.Context, resp ActResp, a Action) (ActResp, error) {
+	nodeID, ae := s.resolveElement(a.ElementID)
+	if ae != nil {
+		resp.Status = ActFailed
+		resp.Error = ae
+		return resp, nil
+	}
+	// 目标必须是能真正接收文本的控件（非只读、非禁用）
+	ed, err := s.checkEditable(ctx, nodeID)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "检查输入框可编辑性失败: "+err.Error())
+		return resp, nil
+	}
+	if !ed.OK {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "目标不可编辑: "+ed.Reason)
+		return resp, nil
+	}
+	before, err := s.Observe(ctx, resp.StepNo)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrNavigationFailed, "输入前读页面失败: "+err.Error())
+		return resp, nil
+	}
+
+	if err := s.cdp.Call(ctx, s.pageSID, "DOM.scrollIntoViewIfNeeded",
+		map[string]any{"backendNodeId": nodeID}, nil); err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrStaleElement, "元素已不存在: "+err.Error())
+		return resp, nil
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "DOM.focus",
+		map[string]any{"backendNodeId": nodeID}, nil); err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrStaleElement, "聚焦输入框失败: "+err.Error())
+		return resp, nil
+	}
+	if err := s.selectAll(ctx, nodeID); err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrStaleElement, "全选输入框内容失败: "+err.Error())
+		return resp, nil
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "Input.insertText",
+		map[string]any{"text": a.Text}, nil); err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrNavigationFailed, "输入文本失败: "+err.Error())
+		return resp, nil
+	}
+	// 回读确认：文本真的进了这个元素，而不是被只读/禁用吞掉
+	got, err := s.readElementValue(ctx, nodeID)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "回读输入值失败: "+err.Error())
+		return resp, nil
+	}
+	if got != a.Text {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "输入未生效（回读不一致）")
+		return resp, nil
+	}
+	if runes := []rune(a.Text); len(runes) > 0 {
+		last := string(runes[len(runes)-1])
+		_ = s.cdp.Call(ctx, s.pageSID, "Input.dispatchKeyEvent",
+			map[string]any{"type": "rawKeyDown", "key": last}, nil)
+		_ = s.cdp.Call(ctx, s.pageSID, "Input.dispatchKeyEvent",
+			map[string]any{"type": "keyUp", "key": last}, nil)
+	}
+
+	s.waitReady(ctx, 3*time.Second)
+	after, err := s.Observe(ctx, resp.StepNo)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrNavigationFailed, "输入后读页面失败: "+err.Error())
+		return resp, nil
+	}
+
+	resp.Status = ActOK
+	resp.Change = changeOf(before, after)
+	resp.URL = after.URL
+	resp.Title = after.Title
+	resp.Observed = after
+	return resp, nil
+}
+
+func (s *Session) selectAll(ctx context.Context, backendNodeID int) error {
+	objID, err := s.resolveObjectID(ctx, backendNodeID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = s.cdp.Call(ctx, s.pageSID, "Runtime.releaseObject",
+			map[string]any{"objectId": objID}, nil)
+	}()
+	var out struct{}
+	return s.cdp.Call(ctx, s.pageSID, "Runtime.callFunctionOn", map[string]any{
+		"objectId": objID,
+		"functionDeclaration": `function () {
+			if (typeof this.select === 'function') { this.select(); return true; }
+			const range = document.createRange();
+			range.selectNodeContents(this);
+			const sel = getSelection();
+			sel.removeAllRanges();
+			sel.addRange(range);
+			return true;
+		}`,
+		"returnByValue": true,
+	}, &out)
+}
+
+func changeOf(before, after *PageSnapshot) string {
+	switch {
+	case before.URL != after.URL:
+		return ChangeNavigated
+	case digestOf(before) != digestOf(after):
+		return ChangeChanged
+	default:
+		return ChangeNoChange
+	}
 }
 
 // elementCenter 用 content quad 的四点平均当中心点（CSS 像素，相对视口）。
@@ -156,6 +351,154 @@ func (s *Session) elementCenter(ctx context.Context, backendNodeID int) (float64
 		return 0, 0, fmt.Errorf("content quad 长度异常: %d", len(q))
 	}
 	return (q[0] + q[2] + q[4] + q[6]) / 4, (q[1] + q[3] + q[5] + q[7]) / 4, nil
+}
+
+type hitResult struct {
+	OK   bool   `json:"ok"`
+	ID   string `json:"id"`
+	Role string `json:"role"`
+	Name string `json:"name"`
+}
+
+// hitTest 判断 (x,y) 是否命中目标；没命中带回盖在上面的元素。
+func (s *Session) hitTest(ctx context.Context, backendNodeID int, x, y float64) (hitResult, error) {
+	objID, err := s.resolveObjectID(ctx, backendNodeID)
+	if err != nil {
+		return hitResult{}, err
+	}
+	defer func() {
+		_ = s.cdp.Call(ctx, s.pageSID, "Runtime.releaseObject",
+			map[string]any{"objectId": objID}, nil)
+	}()
+
+	var out struct {
+		Result struct {
+			Value *hitResult `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "Runtime.callFunctionOn", map[string]any{
+		"objectId": objID,
+		"functionDeclaration": `function (x, y) {
+			const el = document.elementFromPoint(x, y);
+			if (!el) return {ok: false, id: '', role: '', name: '该位置没有可点击元素'};
+			const target = this;
+			const hit = target === el ||
+				(target.contains && target.contains(el)) ||
+				(el.contains && el.contains(target));
+			if (hit) return {ok: true, id: '', role: '', name: ''};
+			const role = el.getAttribute('role') || (el.tagName || '').toLowerCase();
+			const name = ((el.getAttribute('aria-label') || el.innerText || el.textContent || '') + '').trim().slice(0, 80);
+			return {ok: false, id: el.id || '', role: role, name: name};
+		}`,
+		"arguments":     []any{map[string]any{"value": x}, map[string]any{"value": y}},
+		"returnByValue": true,
+	}, &out); err != nil {
+		return hitResult{}, err
+	}
+	if out.Result.Value == nil {
+		return hitResult{}, fmt.Errorf("命中测试无返回值")
+	}
+	return *out.Result.Value, nil
+}
+
+func (s *Session) resolveObjectID(ctx context.Context, backendNodeID int) (string, error) {
+	var resolved struct {
+		Object struct {
+			ObjectID string `json:"objectId"`
+		} `json:"object"`
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "DOM.resolveNode",
+		map[string]any{"backendNodeId": backendNodeID}, &resolved); err != nil {
+		return "", err
+	}
+	if resolved.Object.ObjectID == "" {
+		return "", fmt.Errorf("resolveNode 没有返回 objectId")
+	}
+	return resolved.Object.ObjectID, nil
+}
+
+type editableCheck struct {
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason"`
+}
+
+// checkEditable 判断目标是否是可编辑文本控件（非只读/非禁用）。
+func (s *Session) checkEditable(ctx context.Context, backendNodeID int) (editableCheck, error) {
+	objID, err := s.resolveObjectID(ctx, backendNodeID)
+	if err != nil {
+		return editableCheck{}, err
+	}
+	defer func() {
+		_ = s.cdp.Call(ctx, s.pageSID, "Runtime.releaseObject",
+			map[string]any{"objectId": objID}, nil)
+	}()
+	var out struct {
+		Result struct {
+			Value *editableCheck `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "Runtime.callFunctionOn", map[string]any{
+		"objectId": objID,
+		"functionDeclaration": `function () {
+			const el = this;
+			const tag = (el.tagName || '').toLowerCase();
+			if (tag === 'input') {
+				const type = (el.getAttribute('type') || 'text').toLowerCase();
+				const nonText = ['button','submit','reset','checkbox','radio','file','hidden','image','range','color'];
+				if (nonText.includes(type)) return {ok: false, reason: '不是文本输入框（type=' + type + '）'};
+				if (el.disabled) return {ok: false, reason: '输入框被禁用'};
+				if (el.readOnly) return {ok: false, reason: '输入框只读'};
+				return {ok: true, reason: ''};
+			}
+			if (tag === 'textarea') {
+				if (el.disabled) return {ok: false, reason: '输入框被禁用'};
+				if (el.readOnly) return {ok: false, reason: '输入框只读'};
+				return {ok: true, reason: ''};
+			}
+			const ce = el.getAttribute && el.getAttribute('contenteditable');
+			if (el.isContentEditable || ce === '' || ce === 'true' || ce === 'plaintext-only') {
+				return {ok: true, reason: ''};
+			}
+			return {ok: false, reason: '目标不是可编辑元素（' + tag + '）'};
+		}`,
+		"returnByValue": true,
+	}, &out); err != nil {
+		return editableCheck{}, err
+	}
+	if out.Result.Value == nil {
+		return editableCheck{}, fmt.Errorf("可编辑性检查无返回值")
+	}
+	return *out.Result.Value, nil
+}
+
+// readElementValue 读回 input/textarea 的 value 或 contenteditable 的文本。
+func (s *Session) readElementValue(ctx context.Context, backendNodeID int) (string, error) {
+	objID, err := s.resolveObjectID(ctx, backendNodeID)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = s.cdp.Call(ctx, s.pageSID, "Runtime.releaseObject",
+			map[string]any{"objectId": objID}, nil)
+	}()
+	var out struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "Runtime.callFunctionOn", map[string]any{
+		"objectId": objID,
+		"functionDeclaration": `function () {
+			const el = this;
+			const tag = (el.tagName || '').toLowerCase();
+			if ((tag === 'input' || tag === 'textarea') && typeof el.value === 'string') return el.value;
+			return (el.innerText ?? el.textContent ?? '') + '';
+		}`,
+		"returnByValue": true,
+	}, &out); err != nil {
+		return "", err
+	}
+	return out.Result.Value, nil
 }
 
 // waitReady 轮询 document.readyState，直到 complete 或超时（超时不报错，继续往下走）。
@@ -180,7 +523,7 @@ func (s *Session) waitReady(ctx context.Context, max time.Duration) {
 	}
 }
 
-// digestOf 粗略的"页面摘要"，只用于比较前后是否变化。
+// digestOf 粗略"页面摘要"，判断前后变化（含输入框的值）。
 func digestOf(p *PageSnapshot) string {
 	var b strings.Builder
 	b.WriteString(p.Title)
@@ -189,6 +532,8 @@ func digestOf(p *PageSnapshot) string {
 		b.WriteString(e.Role)
 		b.WriteString(":")
 		b.WriteString(e.Name)
+		b.WriteString("=")
+		b.WriteString(e.Value)
 	}
 	return b.String()
 }
