@@ -41,8 +41,12 @@ type Session struct {
 	knownIDs  map[string]bool // 历史发过的编号：不在当前表里但出现过 → stale
 	elemAt    time.Time       // 最近一次 observe 时间（stale_after_ms 用）
 	liveMu    sync.Mutex
-	liveSubs  map[chan []byte]struct{}
-	lastFrame []byte
+	liveSubs  map[chan LiveFrame]struct{}
+	lastFrame *LiveFrame
+
+	// 导航归因（Network 事件写入，受 mu 保护）
+	netStatus  int
+	netErrText string
 }
 
 type SessionOptions struct {
@@ -94,7 +98,40 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		return nil, NewCodeError(ErrSessionNotReady, "初始化首屏失败")
 	}
 	s.pageID, s.pageSID = pageID, pageSID
-
+	// 网络事件：导航失败/状态码归因用
+	_ = c.Call(startCtx, pageSID, "Network.enable", nil, nil)
+	c.On("Network.loadingFailed", func(sid string, params json.RawMessage) {
+		if sid != pageSID {
+			return
+		}
+		var p struct {
+			Type      string `json:"type"`
+			ErrorText string `json:"errorText"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.Type != "Document" {
+			return
+		}
+		s.mu.Lock()
+		s.netErrText = p.ErrorText
+		s.mu.Unlock()
+	})
+	c.On("Network.responseReceived", func(sid string, params json.RawMessage) {
+		if sid != pageSID {
+			return
+		}
+		var p struct {
+			Type     string `json:"type"`
+			Response struct {
+				Status int `json:"status"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.Type != "Document" {
+			return
+		}
+		s.mu.Lock()
+		s.netStatus = p.Response.Status
+		s.mu.Unlock()
+	})
 	// ④ 定视口（坐标基准，必须建会话时就定死）
 	if err := SetViewport(startCtx, c, pageSID, s.Viewport); err != nil {
 		s.Stop("设置视口失败")
@@ -126,7 +163,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	// 实时画面：Page 域要先 enable；收到帧就 ack 并广播
+	// 实时画面：Page 域要先 enable；收到帧 → 入队广播 → 再 ack（不 ack 只推第一帧）
 	_ = c.Call(startCtx, pageSID, "Page.enable", nil, nil)
 	c.On("Page.screencastFrame", func(sid string, params json.RawMessage) {
 		if sid != pageSID {
@@ -139,21 +176,21 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		if json.Unmarshal(params, &f) != nil {
 			return
 		}
-		// 必须 ack，否则只推第一帧
+		captured := time.Now()
+		jpg, err := base64.StdEncoding.DecodeString(f.Data)
+		if err == nil {
+			s.broadcastFrame(jpg, captured)
+		}
+		// 无论帧有没有被丢掉都要 ack，否则浏览器只推第一帧
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			_ = c.Call(ctx, pageSID, "Page.screencastFrameAck",
 				map[string]any{"sessionId": f.SessionID}, nil)
 		}()
-		jpg, err := base64.StdEncoding.DecodeString(f.Data)
-		if err != nil {
-			return
-		}
-		s.broadcastFrame(jpg)
 	})
 	_ = c.Call(startCtx, pageSID, "Page.startScreencast", map[string]any{
-		"format": "jpeg", "quality": 60,
+		"format": "jpeg", "quality": 70,
 		"maxWidth": 1440, "maxHeight": 900,
 		"everyNthFrame": 1,
 	}, nil)
