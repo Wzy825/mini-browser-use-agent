@@ -83,6 +83,26 @@
 
 }
 
+/* 有画面时，状态提示单独占一行，避免遮挡网页内容。 */
+.browser-preview__notice
+{
+  padding: 16px 20px;
+  background: #f6f3ee;
+  color: #544638;
+  overflow-wrap: anywhere;
+}
+
+.browser-preview__notice p
+{
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
+
+.browser-preview__notice button
+{
+  margin-left: 12px;
+}
+
 /* 启动失败使用红色提示 */
 .browser-preview__placeholder--failed {
   background: #fef2f2;
