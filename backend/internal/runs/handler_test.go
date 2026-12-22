@@ -18,6 +18,7 @@ type FakeRunRepository struct {
 	message   *OutboxMessage
 	createErr error
 	getErr    error
+	deleted   bool
 }
 
 // Create 模拟创建 Run。
@@ -71,7 +72,7 @@ func (r *FakeRunRepository) GetByID(
 		return nil, r.getErr
 	}
 
-	if r.run == nil || r.run.RunID != runID {
+	if r.run == nil || r.run.RunID != runID || r.deleted {
 		return nil, ErrRunNotFound
 	}
 
@@ -125,7 +126,7 @@ func (r *FakeRunRepository) List(
 ) ([]RunListItem, error) {
 	items := make([]RunListItem, 0)
 
-	if r.run == nil {
+	if r.run == nil || r.deleted {
 		return items, nil
 	}
 
@@ -140,6 +141,15 @@ func (r *FakeRunRepository) List(
 	return items, nil
 }
 
+func (r *FakeRunRepository) DeleteWithOutbox(ctx context.Context, runID string, message *OutboxMessage) error {
+	if r.run == nil || r.run.RunID != runID || r.deleted {
+		return ErrRunNotFound
+	}
+	r.deleted = true
+	r.message = message
+	return nil
+}
+
 // 创建测试用的 Gin Router。
 func setupTestRouter(repo *FakeRunRepository) *gin.Engine {
 	gin.SetMode(gin.TestMode)
@@ -151,8 +161,28 @@ func setupTestRouter(repo *FakeRunRepository) *gin.Engine {
 
 	router.POST("/runs", handler.CreateRun)
 	router.GET("/runs/:runId", handler.GetRun)
+	router.DELETE("/runs/:runId", handler.DeleteRun)
 
 	return router
+}
+
+func TestRunHandler_DeleteRun(t *testing.T) {
+	repo := &FakeRunRepository{run: &Run{RunID: "run_1"}}
+	router := setupTestRouter(repo)
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/runs/run_1", http.StatusNoContent},
+		{"/runs/run_1", http.StatusNotFound},
+		{"/runs/unknown", http.StatusNotFound},
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, tc.path, nil))
+		if response.Code != tc.want {
+			t.Fatalf("DELETE %s: got %d, want %d", tc.path, response.Code, tc.want)
+		}
+	}
 }
 
 // 测试 POST /runs。

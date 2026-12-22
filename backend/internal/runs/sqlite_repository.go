@@ -174,7 +174,7 @@ func (r *SQLiteRunRepository) GetByID(
 			created_at,
 			COALESCE((SELECT expected_title FROM run_expectations WHERE run_id = runs.run_id), '')
 		FROM runs
-		WHERE run_id = ?
+		WHERE run_id = ? AND deleted_at IS NULL
 	`
 
 	var run Run
@@ -345,6 +345,7 @@ func (r *SQLiteRunRepository) List(
 			status,
 			created_at
 		FROM runs
+		WHERE deleted_at IS NULL
 		ORDER BY created_at DESC
 	`
 
@@ -383,6 +384,61 @@ func (r *SQLiteRunRepository) List(
 	}
 
 	return items, nil
+}
+
+func (r *SQLiteRunRepository) DeleteWithOutbox(
+	ctx context.Context,
+	runID string,
+	message *OutboxMessage,
+) error {
+	if message == nil || message.RunID != runID {
+		return fmt.Errorf("cancel outbox message does not match run %s", runID)
+	}
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `
+		UPDATE runs
+		SET deleted_at = ?, updated_at = ?
+		WHERE run_id = ? AND deleted_at IS NULL
+	`, now, now, runID)
+	if err != nil {
+		return fmt.Errorf("delete run: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check deleted run: %w", err)
+	}
+	if affected == 0 {
+		return ErrRunNotFound
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO outbox (
+			message_id, run_id, routing_key, payload, status, created_at
+		) VALUES (?, ?, ?, ?, ?, ?)
+	`,
+		message.MessageID,
+		message.RunID,
+		message.RoutingKey,
+		message.Payload,
+		message.Status,
+		message.CreatedAt.UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return fmt.Errorf("insert cancel outbox message: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete transaction: %w", err)
+	}
+	return nil
 }
 
 func (r *SQLiteRunRepository) UpdateSession(
@@ -441,6 +497,7 @@ func (r *SQLiteRunRepository) UpdateStatus(
             updated_at = ?
         WHERE run_id = ?
         AND status = ?
+		AND deleted_at IS NULL
     `
 
 	result, err := r.db.ExecContext(
@@ -467,12 +524,13 @@ func (r *SQLiteRunRepository) UpdateStatus(
 
 	// 3. 更新失败，查询当前状态
 	var currentStatus RunStatus
+	var deletedAt sql.NullString
 
 	err = r.db.QueryRowContext(
 		ctx,
-		`SELECT status FROM runs WHERE run_id = ?`,
+		`SELECT status, deleted_at FROM runs WHERE run_id = ?`,
 		runID,
-	).Scan(&currentStatus)
+	).Scan(&currentStatus, &deletedAt)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrRunNotFound
@@ -481,9 +539,16 @@ func (r *SQLiteRunRepository) UpdateStatus(
 	if err != nil {
 		return fmt.Errorf("query current run status: %w", err)
 	}
+	if deletedAt.Valid {
+		return ErrRunDeleted
+	}
 
 	// 4. 已经是 running，视为重复通知，幂等成功
 	if currentStatus == RunStatusRunning {
+		return nil
+	}
+	// 最终结果可能先于 RUNNING 通知到达；迟到的 RUNNING 也应当被确认。
+	if isTerminalStatus(currentStatus) {
 		return nil
 	}
 
@@ -540,7 +605,8 @@ func (r *SQLiteRunRepository) UpdateExecutionResult(
 			error = ?,
 			updated_at = ?
 		WHERE run_id = ?
-		AND status = ?
+		AND status IN (?, ?)
+		AND deleted_at IS NULL
 	`
 
 	res, err := r.db.ExecContext(
@@ -552,6 +618,7 @@ func (r *SQLiteRunRepository) UpdateExecutionResult(
 		time.Now().UTC().Format(time.RFC3339Nano),
 		runID,
 		RunStatusRunning,
+		RunStatusPending,
 	)
 	if err != nil {
 		return fmt.Errorf("update execution result: %w", err)
@@ -567,15 +634,17 @@ func (r *SQLiteRunRepository) UpdateExecutionResult(
 		var currentStatus RunStatus
 		var currentResult sql.NullString
 		var currentError sql.NullString
+		var deletedAt sql.NullString
 
 		err := r.db.QueryRowContext(
 			ctx,
-			`SELECT status, result, error FROM runs WHERE run_id = ?`,
+			`SELECT status, result, error, deleted_at FROM runs WHERE run_id = ?`,
 			runID,
 		).Scan(
 			&currentStatus,
 			&currentResult,
 			&currentError,
+			&deletedAt,
 		)
 
 		// Run 不存在
@@ -586,6 +655,9 @@ func (r *SQLiteRunRepository) UpdateExecutionResult(
 		// 查询数据库失败
 		if err != nil {
 			return fmt.Errorf("query current run result: %w", err)
+		}
+		if deletedAt.Valid {
+			return ErrRunDeleted
 		}
 
 		// 已经保存了完全相同的终态结果，视为幂等成功

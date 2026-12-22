@@ -7,6 +7,8 @@ import (
 
 var ErrRunNotFound = errors.New("run没找到")
 
+var ErrRunDeleted = errors.New("run已删除")
+
 var ErrExecutionResultConflict = errors.New(
 	"run有问题",
 )
@@ -49,6 +51,8 @@ type RunRepository interface {
 	// ) error
 
 	List(ctx context.Context) ([]RunListItem, error)
+
+	DeleteWithOutbox(ctx context.Context, runID string, message *OutboxMessage) error
 	// UpdateStep(
 	// 	ctx context.Context,
 	// 	runID string,
