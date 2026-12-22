@@ -55,6 +55,7 @@ func (s *Session) resetNetState() {
 	s.mu.Lock()
 	s.netStatus = 0
 	s.netErrText = ""
+	s.mainRequestID = ""
 	s.mu.Unlock()
 }
 
@@ -220,7 +221,18 @@ func (s *Session) actType(ctx context.Context, resp ActResp, a Action) (ActResp,
 		resp.Error = ae
 		return resp, nil
 	}
-
+	// 目标必须是能真正接收文本的控件（非只读、非禁用）
+	ed, err := s.checkEditable(ctx, nodeID)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "检查输入框可编辑性失败: "+err.Error())
+		return resp, nil
+	}
+	if !ed.OK {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "目标不可编辑: "+ed.Reason)
+		return resp, nil
+	}
 	before, err := s.Observe(ctx, resp.StepNo)
 	if err != nil {
 		resp.Status = ActFailed
@@ -249,6 +261,18 @@ func (s *Session) actType(ctx context.Context, resp ActResp, a Action) (ActResp,
 		map[string]any{"text": a.Text}, nil); err != nil {
 		resp.Status = ActFailed
 		resp.Error = NewActionError(ErrNavigationFailed, "输入文本失败: "+err.Error())
+		return resp, nil
+	}
+	// 回读确认：文本真的进了这个元素，而不是被只读/禁用吞掉
+	got, err := s.readElementValue(ctx, nodeID)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "回读输入值失败: "+err.Error())
+		return resp, nil
+	}
+	if got != a.Text {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrDisabled, "输入未生效（回读不一致）: 期望 "+a.Text+"，实际 "+got)
 		return resp, nil
 	}
 	if runes := []rune(a.Text); len(runes) > 0 {
@@ -391,6 +415,90 @@ func (s *Session) resolveObjectID(ctx context.Context, backendNodeID int) (strin
 		return "", fmt.Errorf("resolveNode 没有返回 objectId")
 	}
 	return resolved.Object.ObjectID, nil
+}
+
+type editableCheck struct {
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason"`
+}
+
+// checkEditable 判断目标是否是可编辑文本控件（非只读/非禁用）。
+func (s *Session) checkEditable(ctx context.Context, backendNodeID int) (editableCheck, error) {
+	objID, err := s.resolveObjectID(ctx, backendNodeID)
+	if err != nil {
+		return editableCheck{}, err
+	}
+	defer func() {
+		_ = s.cdp.Call(ctx, s.pageSID, "Runtime.releaseObject",
+			map[string]any{"objectId": objID}, nil)
+	}()
+	var out struct {
+		Result struct {
+			Value *editableCheck `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "Runtime.callFunctionOn", map[string]any{
+		"objectId": objID,
+		"functionDeclaration": `function () {
+			const el = this;
+			const tag = (el.tagName || '').toLowerCase();
+			if (tag === 'input') {
+				const type = (el.getAttribute('type') || 'text').toLowerCase();
+				const nonText = ['button','submit','reset','checkbox','radio','file','hidden','image','range','color'];
+				if (nonText.includes(type)) return {ok: false, reason: '不是文本输入框（type=' + type + '）'};
+				if (el.disabled) return {ok: false, reason: '输入框被禁用'};
+				if (el.readOnly) return {ok: false, reason: '输入框只读'};
+				return {ok: true, reason: ''};
+			}
+			if (tag === 'textarea') {
+				if (el.disabled) return {ok: false, reason: '输入框被禁用'};
+				if (el.readOnly) return {ok: false, reason: '输入框只读'};
+				return {ok: true, reason: ''};
+			}
+			const ce = el.getAttribute && el.getAttribute('contenteditable');
+			if (el.isContentEditable || ce === '' || ce === 'true' || ce === 'plaintext-only') {
+				return {ok: true, reason: ''};
+			}
+			return {ok: false, reason: '目标不是可编辑元素（' + tag + '）'};
+		}`,
+		"returnByValue": true,
+	}, &out); err != nil {
+		return editableCheck{}, err
+	}
+	if out.Result.Value == nil {
+		return editableCheck{}, fmt.Errorf("可编辑性检查无返回值")
+	}
+	return *out.Result.Value, nil
+}
+
+// readElementValue 读回 input/textarea 的 value 或 contenteditable 的文本。
+func (s *Session) readElementValue(ctx context.Context, backendNodeID int) (string, error) {
+	objID, err := s.resolveObjectID(ctx, backendNodeID)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = s.cdp.Call(ctx, s.pageSID, "Runtime.releaseObject",
+			map[string]any{"objectId": objID}, nil)
+	}()
+	var out struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.cdp.Call(ctx, s.pageSID, "Runtime.callFunctionOn", map[string]any{
+		"objectId": objID,
+		"functionDeclaration": `function () {
+			const el = this;
+			const tag = (el.tagName || '').toLowerCase();
+			if ((tag === 'input' || tag === 'textarea') && typeof el.value === 'string') return el.value;
+			return (el.innerText ?? el.textContent ?? '') + '';
+		}`,
+		"returnByValue": true,
+	}, &out); err != nil {
+		return "", err
+	}
+	return out.Result.Value, nil
 }
 
 // waitReady 轮询 document.readyState，直到 complete 或超时（超时不报错，继续往下走）。

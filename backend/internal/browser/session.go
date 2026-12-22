@@ -45,8 +45,9 @@ type Session struct {
 	lastFrame *LiveFrame
 
 	// 导航归因（Network 事件写入，受 mu 保护）
-	netStatus  int
-	netErrText string
+	netStatus     int
+	netErrText    string
+	mainRequestID string // 当前导航的主文档 requestId：子帧请求一律忽略
 }
 
 type SessionOptions struct {
@@ -98,21 +99,40 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		return nil, NewCodeError(ErrSessionNotReady, "初始化首屏失败")
 	}
 	s.pageID, s.pageSID = pageID, pageSID
-	// 网络事件：导航失败/状态码归因用
+	// 主帧 id：Network 事件只认"当前导航的主文档"请求
+	var ft struct {
+		FrameTree struct {
+			Frame struct {
+				ID string `json:"id"`
+			} `json:"frame"`
+		} `json:"frameTree"`
+	}
+	mainFrameID := ""
+	if err := c.Call(startCtx, pageSID, "Page.getFrameTree", nil, &ft); err == nil {
+		mainFrameID = ft.FrameTree.Frame.ID
+	}
+
+	// 网络事件：导航失败/状态码归因（仅主文档请求，子帧 403 不算）
 	_ = c.Call(startCtx, pageSID, "Network.enable", nil, nil)
-	c.On("Network.loadingFailed", func(sid string, params json.RawMessage) {
+	c.On("Network.requestWillBeSent", func(sid string, params json.RawMessage) {
 		if sid != pageSID {
 			return
 		}
 		var p struct {
+			RequestID string `json:"requestId"`
 			Type      string `json:"type"`
-			ErrorText string `json:"errorText"`
+			FrameID   string `json:"frameId"`
 		}
-		if json.Unmarshal(params, &p) != nil || p.Type != "Document" {
+		if json.Unmarshal(params, &p) != nil {
+			return
+		}
+		if p.Type != "Document" || mainFrameID == "" || p.FrameID != mainFrameID {
 			return
 		}
 		s.mu.Lock()
-		s.netErrText = p.ErrorText
+		s.mainRequestID = p.RequestID
+		s.netStatus = 0
+		s.netErrText = ""
 		s.mu.Unlock()
 	})
 	c.On("Network.responseReceived", func(sid string, params json.RawMessage) {
@@ -120,8 +140,9 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 			return
 		}
 		var p struct {
-			Type     string `json:"type"`
-			Response struct {
+			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
+			Response  struct {
 				Status int `json:"status"`
 			} `json:"response"`
 		}
@@ -129,7 +150,27 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 			return
 		}
 		s.mu.Lock()
-		s.netStatus = p.Response.Status
+		if p.RequestID == s.mainRequestID {
+			s.netStatus = p.Response.Status
+		}
+		s.mu.Unlock()
+	})
+	c.On("Network.loadingFailed", func(sid string, params json.RawMessage) {
+		if sid != pageSID {
+			return
+		}
+		var p struct {
+			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
+			ErrorText string `json:"errorText"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.Type != "Document" {
+			return
+		}
+		s.mu.Lock()
+		if p.RequestID == s.mainRequestID {
+			s.netErrText = p.ErrorText
+		}
 		s.mu.Unlock()
 	})
 	// ④ 定视口（坐标基准，必须建会话时就定死）
