@@ -38,6 +38,12 @@ RABBITMQ_RESULT_QUEUE = "agent.result"
 RABBITMQ_EXECUTE_ROUTING_KEY = "agent.execute"
 RABBITMQ_RESULT_ROUTING_KEY = "agent.result"
 
+RABBITMQ_EXECUTE_RETRY_QUEUE = "agent.execute.retry"
+RABBITMQ_EXECUTE_RETRY_ROUTING_KEY = "agent.execute.retry"
+
+RABBITMQ_CANCEL_QUEUE = "agent.cancel"
+RABBITMQ_CANCEL_ROUTING_KEY = "agent.cancel"
+
 # RABBITMQ_STARTED_QUEUE = "agent.started"
 # RABBITMQ_STARTED_ROUTING_KEY = "agent.started"
 
