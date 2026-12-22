@@ -272,7 +272,7 @@ func (s *Session) actType(ctx context.Context, resp ActResp, a Action) (ActResp,
 	}
 	if got != a.Text {
 		resp.Status = ActFailed
-		resp.Error = NewActionError(ErrDisabled, "输入未生效（回读不一致）: 期望 "+a.Text+"，实际 "+got)
+		resp.Error = NewActionError(ErrDisabled, "输入未生效（回读不一致）")
 		return resp, nil
 	}
 	if runes := []rune(a.Text); len(runes) > 0 {
