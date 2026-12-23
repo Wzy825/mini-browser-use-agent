@@ -1,4 +1,5 @@
 import './BrowserPreview.css'
+import useRemoteInput from '../hooks/useRemoteInput'
 import { useEffect, useRef, useState } from 'react'
 
 // 每次连接独立管理画面和错误，避免旧连接影响新会话。
@@ -27,22 +28,11 @@ function PreviewStream({
   const [connectionError, setConnectionError] = useState('')
   const [hasFrame, setHasFrame] = useState(false)
 
-  function handleMouseButton(event) {
-    if (!import.meta.env.DEV || !isControlling) return
-    const button = ['left', 'middle', 'right'][event.button]
-    const rect = event.currentTarget.getBoundingClientRect()
-    if (!button || !rect.width || !rect.height) return
-
-    // 图片按原比例展示。先减去图片相对视口的偏移，再换算为 0～1。
-    const x = (event.clientX - rect.left) / rect.width
-    const y = (event.clientY - rect.top) / rect.height
-    const action = event.type === 'mousedown' ? 'down' : 'up'
-    console.log('模拟接管', { type: 'mouse', action, x, y, button, buttons: event.buttons })
-  }
   //保存显示浏览器画面的img元素
   const imageRef = useRef(null)
   //保存当前图片的临时url,用于释放旧图片资源
   const imageUrlRef = useRef(null)
+  useRemoteInput(imageRef, isControlling && hasFrame && !connectionError)
 
   useEffect(() => {
     const image = imageRef.current
@@ -183,9 +173,7 @@ function PreviewStream({
         hidden={!hasFrame}
         className="browser-preview__image"
         alt="浏览器实时画面"
-        onMouseDown={handleMouseButton}
-        onMouseUp={handleMouseButton}
-        onContextMenu={isControlling ? event => event.preventDefault() : undefined}
+        tabIndex={isControlling ? 0 : undefined}
         draggable={false}
       />
     </>
