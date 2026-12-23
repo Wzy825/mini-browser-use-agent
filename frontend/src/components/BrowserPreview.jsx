@@ -16,9 +16,29 @@ function LastFrame({ blob }) {
   return <img ref={imageRef} className="browser-preview__image" alt="浏览器最后一帧（静态）" />
 }
 
-function PreviewStream({ previewUrl, sessionId, onRetry, onDisconnect, lastFrame }) {
+function PreviewStream({
+  previewUrl,
+  sessionId,
+  onRetry,
+  onDisconnect,
+  lastFrame,
+  isControlling,
+}) {
   const [connectionError, setConnectionError] = useState('')
   const [hasFrame, setHasFrame] = useState(false)
+
+  function handleMouseButton(event) {
+    if (!import.meta.env.DEV || !isControlling) return
+    const button = ['left', 'middle', 'right'][event.button]
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (!button || !rect.width || !rect.height) return
+
+    // 图片按原比例展示。先减去图片相对视口的偏移，再换算为 0～1。
+    const x = (event.clientX - rect.left) / rect.width
+    const y = (event.clientY - rect.top) / rect.height
+    const action = event.type === 'mousedown' ? 'down' : 'up'
+    console.log('模拟接管', { type: 'mouse', action, x, y, button, buttons: event.buttons })
+  }
   //保存显示浏览器画面的img元素
   const imageRef = useRef(null)
   //保存当前图片的临时url,用于释放旧图片资源
@@ -158,12 +178,29 @@ function PreviewStream({ previewUrl, sessionId, onRetry, onDisconnect, lastFrame
   return (
     <>
       {!hasFrame && <div className="browser-preview__placeholder" role="status">正在连接预览…</div>}
-      <img ref={imageRef} hidden={!hasFrame} className="browser-preview__image" alt="浏览器实时画面" />
+      <img
+        ref={imageRef}
+        hidden={!hasFrame}
+        className="browser-preview__image"
+        alt="浏览器实时画面"
+        onMouseDown={handleMouseButton}
+        onMouseUp={handleMouseButton}
+        onContextMenu={isControlling ? event => event.preventDefault() : undefined}
+        draggable={false}
+      />
     </>
   )
 }
 
-export default function BrowserPreview({ session, error, address, runStatus, onDisconnect, blockedReason }) {
+export default function BrowserPreview({
+  session,
+  error,
+  address,
+  runStatus,
+  onDisconnect,
+  blockedReason,
+  isControlling = false,
+}) {
   const lastFrame = useRef(null)
   const [attempt, setAttempt] = useState(0)
   // 任务结束后，会话信息仍可能是 ready。此时卸载 PreviewStream，让它清理连接。
@@ -223,6 +260,7 @@ export default function BrowserPreview({ session, error, address, runStatus, onD
           previewUrl={previewUrl}
           onDisconnect={onDisconnect}
           onRetry={() => setAttempt(count => count + 1)}
+          isControlling={isControlling}
         />
       ) : snapshot && <LastFrame blob={snapshot} />}
 
