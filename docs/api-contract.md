@@ -36,6 +36,10 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 | `screenshot_id`、`screenshot` | 取同一运行、会话和步号下最先登记的截图。返回产物编号和可用的 `source_ref`，不返回本地路径。无公开引用时只返回编号，无截图时两项均省略。 |
 | `recording_ref`、`recording_offset_ms` | 与该步骤的回放接口使用同一录像和毫秒偏移，0 表示录像起点。无录像或无法定位时两项均省略，不影响判定。 |
 
+正式服务可[开启失败截图](../backend/README.md#保存失败截图)，默认关闭。开启后，同一会话的 `observe`、`act` 需串行调用，重叠请求返回 409 `RUN_CONFLICT`。截图采集失败不改变原始步骤结果。
+
+`GET /api/runs/{runId}/artifacts` 返回该运行的 `artifacts`。内置截图的 `source_ref` 为 `/api/runs/{runId}/artifacts/screenshots/{step}`。该地址支持 GET 和 HEAD，成功返回 200、`image/jpeg` 和 `Cache-Control: private, no-store`。步号范围为 1 至 2147483647，非法步号返回 400 `INVALID_STEP_NO`，该运行与步号没有内置图片时返回 404 `SCREENSHOT_NOT_FOUND`。会话停止不影响读取。
+
 `GET /runs/{runId}`，由罗权负责。查到任务返回 HTTP 200，找不到返回 HTTP 404 与 `RUN_NOT_FOUND`。请求失败由 HTTP 状态表示，任务执行失败由响应体里的任务状态表示。
 
 | 情形 | 响应要点 | 页面表现 |
@@ -151,7 +155,7 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 **产物登记**由阮永斌提供已可读取的文件引用，王子毅按运行归档。source_ref 必须是可直接 GET 的地址，且与会话生命周期无关。会话关闭或超时回收后仍须可访问，产物存放在独立路径，会话销毁后仍保留。输入建议包含 `run_id`、`session_id`、`kind`、`name`、`source_ref`，可定位时附 `step_no`，录像附 `recording_started_at`。成功返回 `{"run_id":"run_001","artifact_id":"artifact_001"}`，文件不可读或归属不明时返回登记错误。
 
-**回放与下载**若纳入 MVP，拟用 `GET /runs/{runId}/artifacts` 查询产物，返回产物编号、类型、名称和可访问的播放或下载地址。回放步骤带相对录像起点的毫秒数，便于点击跳转。需要验证会话关闭后文件仍可获取，以及单次运行的录像归属。
+**回放与下载**通过 `GET /api/runs/{runId}/artifacts` 查询截图和下载文件，按 `source_ref` 读取。内置失败截图由服务保存，其他文件由提供方保证可读。已登记录像时，通过 `GET /api/runs/{runId}/replay?step_no=2` 获取录像引用及相对起点的毫秒偏移。
 
 **评测**由王子毅调用任务执行入口，输入用例、目标、测试页入口和预期结果，记录实际结果、判定、运行编号及证据。批量评测对前端开放与否、接口路径和用例范围随 MVP 一起确认。Profile、参数化工作流及人工审批另按已确认范围补契约。
 

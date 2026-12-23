@@ -20,8 +20,9 @@ type Deps struct {
 	Runs *runs.RunHandler
 
 	// 正式服务与任务模块共用 SQLite。独立演示和内存测试使用 Evaluations。
-	History     *runs.SQLiteRunRepository
-	Evaluations *evaluation.RunStore
+	History         *runs.SQLiteRunRepository
+	Evaluations     *evaluation.RunStore
+	CaptureFailures bool
 
 	// GET /api/v1/sessions/{id}/tabs
 	// 实现方（session 层）持 tabState，调 Response(sessionID) 即可。
@@ -107,8 +108,15 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	r.POST("/api/v1/sessions", d.handleCreateSession)
 	r.GET("/api/v1/sessions/:id", d.handleGetSession)
 	r.PATCH("/api/v1/sessions/:id", d.handleStopSession)
-	r.POST("/api/v1/sessions/:id/observe", d.handleObserve)
-	r.POST("/api/v1/sessions/:id/act", d.handleAct)
+	steps := r.Group("/api/v1/sessions/:id")
+	if d.History != nil {
+		r.Match([]string{http.MethodGet, http.MethodHead}, "/api/runs/:runId/artifacts/screenshots/:step", d.handleScreenshot)
+		if d.CaptureFailures {
+			steps.Use(exclusiveStep())
+		}
+	}
+	steps.POST("/observe", d.handleObserve)
+	steps.POST("/act", d.handleAct)
 	r.GET("/api/v1/sessions/:id/live", d.handleLive)
 	r.NoRoute(func(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{
