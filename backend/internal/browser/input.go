@@ -79,6 +79,7 @@ func (s *Session) isHumanHolder(connID string) bool {
 }
 
 // Takeover 把控制权交给这个 ws 连接对应的用户。
+// Takeover 把控制权交给这个 ws 连接对应的用户。与 Agent 动作/键鼠共用 inputMu。
 func (s *Session) Takeover(connID, userID string) *InputReply {
 	if s.State() != SessionRunning {
 		return &InputReply{Type: "control_error", Code: ErrSessionNotReady, Message: "会话不在运行中"}
@@ -87,22 +88,35 @@ func (s *Session) Takeover(connID, userID string) *InputReply {
 	if userID == "" {
 		return &InputReply{Type: "control_error", Code: ErrInvalidInput, Message: "user_id 必填"}
 	}
+
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	holder := HumanHolder(userID)
 	if strings.HasPrefix(s.lease.Holder, HolderHumanPrefix) {
 		if s.lease.ConnID == connID && s.lease.Holder == holder {
+			s.mu.Unlock()
 			return &InputReply{Type: "control", Action: "taken", Holder: holder, Conn: connID}
 		}
+		cur := s.lease.Holder
+		s.mu.Unlock()
 		return &InputReply{Type: "control_error", Code: ErrLeaseHeld,
-			Message: "控制权在 " + s.lease.Holder, Holder: s.lease.Holder}
+			Message: "控制权在 " + cur, Holder: cur}
 	}
 	s.lease = Lease{Holder: holder, ConnID: connID, Since: time.Now()}
+	s.mu.Unlock()
+
+	s.invalidateElements() // 接管后 Agent 的旧编号作废
 	return &InputReply{Type: "control", Action: "taken", Holder: holder, Conn: connID}
 }
 
 // Release 由当前持有连接归还控制权；归还后清空元素编号，让 Agent 重新 observe。
-func (s *Session) Release(connID string) *InputReply {
+// Release 由当前持有连接归还控制权；归还前先松开按键，归还后清空元素编号。
+func (s *Session) Release(ctx context.Context, connID string) *InputReply {
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+
 	s.mu.Lock()
 	if !strings.HasPrefix(s.lease.Holder, HolderHumanPrefix) {
 		s.mu.Unlock()
@@ -114,6 +128,12 @@ func (s *Session) Release(connID string) *InputReply {
 		return &InputReply{Type: "control_error", Code: ErrLeaseHeld,
 			Message: "控制权不在这个连接（当前: " + holder + "）", Holder: holder}
 	}
+	s.mu.Unlock()
+
+	// 归还前先松开按键/鼠标，再交还控制权
+	s.releaseInputsLocked(ctx, connID)
+
+	s.mu.Lock()
 	s.lease = Lease{Holder: HolderAgent, Since: time.Now()}
 	s.mu.Unlock()
 	s.invalidateElements()
@@ -122,7 +142,10 @@ func (s *Session) Release(connID string) *InputReply {
 
 // ReleaseConn 在 ws 断开/退出时调用：松开该连接的按键；若是持有者则归还控制权。
 func (s *Session) ReleaseConn(ctx context.Context, connID string) {
-	s.ReleaseInputs(ctx, connID)
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+
+	s.releaseInputsLocked(ctx, connID)
 
 	s.mu.Lock()
 	wasHolder := s.lease.ConnID == connID && strings.HasPrefix(s.lease.Holder, HolderHumanPrefix)
@@ -142,8 +165,6 @@ func (s *Session) invalidateElements() {
 	s.obsMu.Unlock()
 }
 
-// ── 消息处理 ──────────────────────────────────────────────
-
 // HandleWSMessage 处理一条上行文本消息；返回要回给该连接的回复（nil = 成功无需回）。
 func (s *Session) HandleWSMessage(ctx context.Context, connID string, raw []byte) *InputReply {
 	var m InputMessage
@@ -158,7 +179,7 @@ func (s *Session) HandleWSMessage(ctx context.Context, connID string, raw []byte
 			r.Seq = m.Seq
 			return r
 		case "release":
-			r := s.Release(connID)
+			r := s.Release(ctx, connID)
 			r.Seq = m.Seq
 			return r
 		default:
@@ -175,13 +196,13 @@ func (s *Session) HandleWSMessage(ctx context.Context, connID string, raw []byte
 	if s.State() != SessionRunning {
 		return replyErr(m.Seq, ErrSessionNotReady, "会话不在运行中")
 	}
+
+	// 键鼠事件与 Agent 动作串行；租约检查放在锁内，避免与 takeover/release 竞态
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
 	if !s.isHumanHolder(connID) {
 		return replyErr(m.Seq, ErrLeaseHeld, "控制权不在本连接（当前: "+s.Holder()+"）")
 	}
-
-	// 键鼠事件与 Agent 动作串行
-	s.inputMu.Lock()
-	defer s.inputMu.Unlock()
 
 	switch m.Type {
 	case "mouse":
@@ -351,9 +372,15 @@ func (s *Session) handleText(ctx context.Context, m InputMessage) *InputReply {
 	return nil
 }
 
-// ReleaseInputs 松开某个连接还按着的键/鼠标按钮（reset 或断线时调用）。
+// / ReleaseInputs 松开某个连接还按着的键/鼠标按钮（reset 或断线时调用）。
 func (s *Session) ReleaseInputs(ctx context.Context, connID string) {
 	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	s.releaseInputsLocked(ctx, connID)
+}
+
+// releaseInputsLocked 同上，但调用方必须已持有 inputMu。
+func (s *Session) releaseInputsLocked(ctx context.Context, connID string) {
 	s.mu.Lock()
 	keys := s.pressedKeys[connID]
 	buttons := s.pressedButtons[connID]
@@ -361,7 +388,6 @@ func (s *Session) ReleaseInputs(ctx context.Context, connID string) {
 	delete(s.pressedKeys, connID)
 	delete(s.pressedButtons, connID)
 	s.mu.Unlock()
-	s.inputMu.Unlock()
 
 	if s.cdp == nil {
 		return

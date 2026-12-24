@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/url"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -247,8 +250,38 @@ func (d Deps) handleAct(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// allowedOrigin 判断实时预览 WS 的 Origin 是否受信任：
+//   - 没有 Origin（curl/Go/Agent/联调脚本等非浏览器客户端）→ 允许
+//   - 同源（Origin 的 host == 请求的 Host）→ 允许
+//   - 本机 origin（localhost / 127.0.0.1 / ::1，任意端口）→ 允许（本地前端/联调）
+//   - 环境变量 MBA_ALLOWED_ORIGINS（逗号分隔）里的精确 origin → 允许
+//   - 其它网页来源 → 拒绝
+func allowedOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	for _, a := range strings.Split(os.Getenv("MBA_ALLOWED_ORIGINS"), ",") {
+		if a = strings.TrimSpace(a); a != "" && strings.EqualFold(a, origin) {
+			return true
+		}
+	}
+	return false
+}
+
 var liveUpgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true }, // MVP：联调放开
+	CheckOrigin: allowedOrigin,
 }
 
 func (d Deps) handleLive(c *gin.Context) {

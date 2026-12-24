@@ -258,8 +258,8 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 
 // Stop 停会话，幂等：调多少次都只真正执行一次。
 //
-// 顺序很关键：先 Browser.close 让浏览器自己落盘（cookie / 历史），
-// 再关连接，最后才 kill。直接 kill 会让 Profiles 复用率归零。
+// 顺序很关键：先 Browser.close 让浏览器自己落盘（cookie / localStorage），
+// 再等进程退出，超时才 kill，最后关 CDP。
 func (s *Session) Stop(reason string) {
 	s.stopOnce.Do(func() {
 		if s.cdp != nil {
@@ -267,10 +267,15 @@ func (s *Session) Stop(reason string) {
 			// Browser.close 的响应通常等不到（进程先退），失败忽略
 			_ = s.cdp.Call(ctx, "", "Browser.close", nil, nil)
 			cancel()
-			s.cdp.Close()
 		}
 		if s.chrome != nil {
-			_ = s.chrome.Close()
+			// 等 Chrome 自己退出（让数据落盘），超时才强杀
+			if !s.chrome.WaitExit(3 * time.Second) {
+				_ = s.chrome.Close()
+			}
+		}
+		if s.cdp != nil {
+			s.cdp.Close()
 		}
 		s.mu.Lock()
 		s.state = SessionStopped
