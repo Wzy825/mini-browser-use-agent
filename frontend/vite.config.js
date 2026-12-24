@@ -19,6 +19,11 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
+      // Profile 接口由 Go 直接注册在 /api/v1/profiles，不能移除 /api 前缀。
+      '/api/v1/profiles': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+      },
       //所有以/api/开头的请求转发给go后端
       '/api/':{
         target: 'http://127.0.0.1:8080',
