@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"sync"
 	"time"
 
 	"minibrowser/backend/internal/browser"
@@ -38,10 +39,29 @@ func (d Deps) handleCreateSession(c *gin.Context) {
 		}
 	}
 
-	s, err := d.Sessions.Create(c.Request.Context(), req.ClientRequestID, browser.SessionOptions{
+	opts := browser.SessionOptions{
 		StartURL: req.StartURL,
 		Viewport: req.Viewport,
-	})
+	}
+	if req.ProfileID != "" {
+		if d.Profiles == nil {
+			notImplemented(c, "Profile")
+			return
+		}
+		p, err := d.Profiles.Get(projectID(c), req.ProfileID)
+		if err != nil {
+			writeCodeError(c, err)
+			return
+		}
+		if p.DeletedAt != "" {
+			writeCode(c, browser.ErrProfileNotFound, "该 Profile 已删除")
+			return
+		}
+		opts.ProfileID = req.ProfileID
+		opts.UserDataDir = d.Profiles.Dir(req.ProfileID)
+	}
+
+	s, err := d.Sessions.Create(c.Request.Context(), req.ClientRequestID, opts)
 	if err != nil {
 		writeCodeError(c, err)
 		return
@@ -85,6 +105,7 @@ func (d Deps) handleGetSession(c *gin.Context) {
 		st.ReadyAt = s.Created.UTC().Format(time.RFC3339)
 	}
 	st.PreviewURL = sessionPreviewURL(c, id)
+	st.Holder = s.Holder()
 	c.JSON(http.StatusOK, st)
 }
 
@@ -98,14 +119,20 @@ func (d Deps) handleStopSession(c *gin.Context) {
 		notImplemented(c, "停止会话")
 		return
 	}
+	s, err := d.Sessions.Get(id)
+	if err != nil {
+		writeCodeError(c, err)
+		return
+	}
 	if err := d.Sessions.Stop(id, "客户端请求"); err != nil {
 		writeCodeError(c, err)
 		return
 	}
+	saved := s.ProfileSaved()
 	c.JSON(http.StatusOK, browser.StopSessionResp{
 		SessionID:    id,
 		Status:       browser.SessionStopped,
-		ProfileSaved: false,
+		ProfileSaved: saved,
 		ClosedAt:     time.Now().UTC().Format(time.RFC3339),
 	})
 }
@@ -239,14 +266,28 @@ func (d Deps) handleLive(c *gin.Context) {
 		return
 	}
 
-	defer conn.Close()
-	// 规则 1：第一条必须是 attached 文本帧（前端按 session_id 匹配）
-	_ = conn.WriteJSON(map[string]any{
+	connID := browser.NewConnID()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		s.ReleaseConn(ctx, connID)
+		cancel()
+		conn.Close()
+	}()
+
+	var writeMu sync.Mutex
+	writeJSON := func(v any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return conn.WriteJSON(v)
+	}
+
+	// 规则 1：第一条必须是 attached 文本帧
+	_ = writeJSON(map[string]any{
 		"type":       "attached",
 		"session_id": s.ID,
 		"url":        "",
 		"title":      "",
-		"viewport":   map[string]int{"w": 1440, "h": 900, "dpr": 1},
+		"viewport":   map[string]int{"w": s.Viewport.W, "h": s.Viewport.H, "dpr": s.Viewport.DPR},
 		"seq":        1,
 	})
 
@@ -258,10 +299,10 @@ func (d Deps) handleLive(c *gin.Context) {
 		seq++
 		flags := uint16(0)
 		if seq == 1 {
-			flags |= 1 // 首帧必须是关键帧
+			flags |= 1
 		}
 		if repeat {
-			flags |= 2 // FlagRepeat：保活重发
+			flags |= 2
 		}
 		buf := make([]byte, 16+len(f.JPG))
 		buf[0] = 'F'
@@ -274,12 +315,12 @@ func (d Deps) handleLive(c *gin.Context) {
 		}
 		binary.BigEndian.PutUint64(buf[8:16], uint64(ts.UnixMilli()))
 		copy(buf[16:], f.JPG)
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		return conn.WriteMessage(websocket.BinaryMessage, buf)
 	}
 
 	lastSent := time.Time{}
-
-	// 首帧补发：连上时已经有帧就立刻发，静态页面可能不会再出新帧
 	if f, ok := s.LastFrame(); ok {
 		if err := writeFrame(f, false); err != nil {
 			return
@@ -291,8 +332,20 @@ func (d Deps) handleLive(c *gin.Context) {
 	go func() {
 		defer close(done)
 		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
+			mt, data, err := conn.ReadMessage()
+			if err != nil {
 				return
+			}
+			if mt != websocket.TextMessage {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			reply := s.HandleWSMessage(ctx, connID, data)
+			cancel()
+			if reply != nil {
+				writeMu.Lock()
+				_ = conn.WriteMessage(websocket.TextMessage, reply.JSON())
+				writeMu.Unlock()
 			}
 		}
 	}()
@@ -312,10 +365,9 @@ func (d Deps) handleLive(c *gin.Context) {
 		case <-tk.C:
 			s.Touch()
 			if s.State() != browser.SessionRunning {
-				_ = conn.WriteJSON(map[string]any{"type": "closed", "state": s.State()})
+				_ = writeJSON(map[string]any{"type": "closed", "state": s.State()})
 				return
 			}
-			// 保活：1 秒没发过帧就重发最近一帧（FlagRepeat）
 			if time.Since(lastSent) >= time.Second {
 				if f, ok := s.LastFrame(); ok {
 					if err := writeFrame(f, true); err != nil {

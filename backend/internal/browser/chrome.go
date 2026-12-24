@@ -63,7 +63,9 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 		}
 		dir = d
 	}
-
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 15 * time.Second

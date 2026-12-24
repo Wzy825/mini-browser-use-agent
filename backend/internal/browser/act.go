@@ -12,7 +12,11 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 	if s.State() != SessionRunning {
 		return ActResp{}, NewCodeError(ErrSessionNotReady, "会话不在运行中: "+s.State())
 	}
-
+	if holder := s.Holder(); strings.HasPrefix(holder, HolderHumanPrefix) {
+		return ActResp{}, NewCodeError(ErrLeaseHeld, "人工接管中，Agent 暂不能执行动作: "+holder)
+	}
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
 	resp := ActResp{
 		RunID:     req.RunID,
 		SessionID: s.ID,

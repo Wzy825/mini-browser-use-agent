@@ -150,3 +150,13 @@ func ResolveProfileByName(cands []Profile, name string) (string, error) {
 			fmt.Sprintf("名为 %q 的 Profile 有 %d 个，请直接传 profile_id", name, len(hit)))
 	}
 }
+
+// Profile 列表响应（接口用）
+type ListProfilesResp struct {
+	Profiles []Profile `json:"profiles"`
+}
+
+// 创建 Profile 请求
+type CreateProfileReq struct {
+	Name string `json:"name"`
+}

@@ -88,7 +88,7 @@ func (s *Session) Observe(ctx context.Context, stepNo int) (*PageSnapshot, error
 	if meta.Result.Value == nil {
 		return nil, fmt.Errorf("浏览器未返回页面地址和标题")
 	}
-
+	s.noteURL(meta.Result.Value.URL)
 	snap := &PageSnapshot{
 		SessionID: s.ID,
 		StepNo:    stepNo,

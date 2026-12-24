@@ -6,13 +6,20 @@ import (
 	"time"
 )
 
+// ProfileMark 会话停掉时通知 Profile 记录“最近使用”（由 FileProfileStore 实现）。
+type ProfileMark interface {
+	MarkUsed(profileID string, now time.Time, sites []string)
+}
+
 // Manager 会话注册表。并发安全；负责建、查、停、列表和空闲回收。
 type Manager struct {
-	mu       sync.Mutex
-	sessions map[string]*Session
-	byKey    map[string]*Session     // client_request_id → 会话（幂等复用）
-	inflight map[string]*inflightReq // 正在创建的同键请求
-	closed   bool
+	mu          sync.Mutex
+	sessions    map[string]*Session
+	byKey       map[string]*Session     // client_request_id → 会话（幂等复用）
+	inflight    map[string]*inflightReq // 正在创建的同键请求
+	profileUse  map[string]string       // profileID → 占用的会话/创建键
+	profileMark ProfileMark             // 停会话后记 Profile 使用
+	closed      bool
 
 	ttl     time.Duration
 	gcEvery time.Duration
@@ -31,12 +38,20 @@ func NewManager(ttl time.Duration) *Manager {
 		ttl = SessionIdleTTL
 	}
 	return &Manager{
-		sessions: map[string]*Session{},
-		byKey:    map[string]*Session{},
-		inflight: map[string]*inflightReq{},
-		ttl:      ttl,
-		gcEvery:  10 * time.Second,
+		sessions:   map[string]*Session{},
+		byKey:      map[string]*Session{},
+		inflight:   map[string]*inflightReq{},
+		profileUse: map[string]string{},
+		ttl:        ttl,
+		gcEvery:    10 * time.Second,
 	}
+}
+
+// SetProfileMark 注入 Profile 使用记录器（FileProfileStore）。
+func (m *Manager) SetProfileMark(pm ProfileMark) {
+	m.mu.Lock()
+	m.profileMark = pm
+	m.mu.Unlock()
 }
 
 // Start 起回收协程。用完调 Close 停掉。
@@ -61,32 +76,39 @@ func (m *Manager) Close() {
 		list = append(list, s)
 	}
 	m.sessions = map[string]*Session{}
+	m.profileUse = map[string]string{}
 	m.byKey = map[string]*Session{}
 	m.inflight = map[string]*inflightReq{}
 	m.mu.Unlock()
 
 	for _, s := range list {
 		s.Stop("服务关闭")
+		m.markProfileUsed(s)
 	}
 }
 
-// Create 建一台会话并登记。
 func (m *Manager) Create(ctx context.Context, key string, opts SessionOptions) (*Session, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return nil, NewCodeError(ErrSessionNotReady, "服务正在关闭")
 	}
-	// 已建过：返回同一台（幂等）
 	if s, ok := m.byKey[key]; ok {
 		m.mu.Unlock()
 		return s, nil
 	}
-	// 同键正在创建：等它完成，不再开第二台
 	if inf, ok := m.inflight[key]; ok {
 		m.mu.Unlock()
 		<-inf.done
 		return inf.sess, inf.err
+	}
+	// 同一个 Profile 不能同时开两个会话（Chrome 单例锁）
+	if opts.ProfileID != "" {
+		if _, busy := m.profileUse[opts.ProfileID]; busy {
+			m.mu.Unlock()
+			return nil, NewCodeError(ErrProfileInUse, "Profile 正在被其它会话使用: "+opts.ProfileID)
+		}
+		m.profileUse[opts.ProfileID] = key
 	}
 	inf := &inflightReq{done: make(chan struct{})}
 	m.inflight[key] = inf
@@ -102,10 +124,18 @@ func (m *Manager) Create(ctx context.Context, key string, opts SessionOptions) (
 			toStop = s
 			s = nil
 			err = NewCodeError(ErrSessionNotReady, "服务正在关闭")
+			if opts.ProfileID != "" {
+				delete(m.profileUse, opts.ProfileID)
+			}
 		} else {
 			m.sessions[s.ID] = s
 			m.byKey[key] = s
+			if opts.ProfileID != "" {
+				m.profileUse[opts.ProfileID] = s.ID
+			}
 		}
+	} else if opts.ProfileID != "" {
+		delete(m.profileUse, opts.ProfileID)
 	}
 	inf.sess, inf.err = s, err
 	m.mu.Unlock()
@@ -117,8 +147,6 @@ func (m *Manager) Create(ctx context.Context, key string, opts SessionOptions) (
 	return s, err
 }
 
-// Stop 停会话并从表里摘掉。
-// 注意：重复停同一台会返回 session_not_found —— 这让客户端能区分"第一次成功"和"已经被回收"。
 func (m *Manager) Stop(id, reason string) error {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
@@ -129,13 +157,38 @@ func (m *Manager) Stop(id, reason string) error {
 				delete(m.byKey, k)
 			}
 		}
+		if pid := s.ProfileID(); pid != "" && m.profileUse[pid] == s.ID {
+			delete(m.profileUse, pid)
+		}
 	}
 	m.mu.Unlock()
 	if !ok {
 		return NewCodeError(ErrSessionNotFound, "会话不存在: "+id)
 	}
 	s.Stop(reason)
+	m.markProfileUsed(s)
 	return nil
+}
+
+// markProfileUsed 会话停掉后记一次 Profile 使用（只在确实落盘时记）。
+func (m *Manager) markProfileUsed(s *Session) {
+	m.mu.Lock()
+	pm := m.profileMark
+	m.mu.Unlock()
+	if pm == nil || s == nil {
+		return
+	}
+	if pid := s.ProfileID(); pid != "" && s.ProfileSaved() {
+		pm.MarkUsed(pid, time.Now().UTC(), s.Sites())
+	}
+}
+
+// ProfileInUse 有没有会话正在使用这个 Profile。
+func (m *Manager) ProfileInUse(profileID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.profileUse[profileID]
+	return ok
 }
 
 // Get 查一台会话。不存在返回 session_not_found。
@@ -219,6 +272,9 @@ func (m *Manager) sweep() {
 					delete(m.byKey, k)
 				}
 			}
+			if pid := s.ProfileID(); pid != "" {
+				delete(m.profileUse, pid)
+			}
 			dead = append(dead, s)
 		}
 	}
@@ -227,5 +283,6 @@ func (m *Manager) sweep() {
 	// 释放锁之后再 Stop：Stop 里有网络调用和进程等待，不能占着全局锁
 	for _, s := range dead {
 		s.Stop("空闲超时")
+		m.markProfileUsed(s)
 	}
 }
