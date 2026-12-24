@@ -24,7 +24,21 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 ### 查询任务详情
 
-标题评测用例可在创建时增加可选字段 `expectedTitle`。运行创建后通过 `GET /api/runs/{runId}/timeline` 查询步骤。任务终态后通过 `GET /api/runs/{runId}/evaluation` 查询标题判定，未指定预期标题时返回 409。步骤错误可从详情的 `steps[].error` 或时间轴的 `steps[].error` 读取，包含 `code`、`message` 和 `retryable`。具体调用和复测见[后端接入说明](../backend/README.md#执行模块如何写入运行记录)。
+创建标题评测任务时在请求体中传入 `expectedTitle`，普通任务可省略。运行创建后通过 `GET /api/runs/{runId}/timeline` 查询步骤。步骤错误可从详情的 `steps[].error` 或时间轴的 `steps[].error` 读取，包含 `code`、`message` 和 `retryable`。
+
+通过 `GET /api/runs/{runId}/evaluation` 查询判定。实际标题来自按步号排序的最后一次成功观察或动作回执。状态尚未到达 `succeeded` 或 `failed`、缺少预期标题、成功运行缺少实际标题时返回 409 `EVALUATION_UNAVAILABLE`，前端可展示 `message`。有预期标题时，标题不符或执行失败均返回 200 和 `passed: false`。具体调用和复测见[后端接入说明](../backend/README.md#执行模块如何写入运行记录)。
+
+仅当运行失败且按步号排序的最后一步也失败时，响应包含 `failed_step` 和 `evidence`。标题不符、没有步骤或末步成功时均不关联失败证据。原有 `reason` 字段保持不变。
+
+| `evidence` 字段 | 取值规则 |
+| --- | --- |
+| `action`、`error_code` | 失败步骤的操作类型和错误码，缺失的字段省略。 |
+| `screenshot_id`、`screenshot` | 取同一运行、会话和步号下最先登记的截图。返回产物编号和可用的 `source_ref`，不返回本地路径。无公开引用时只返回编号，无截图时两项均省略。 |
+| `recording_ref`、`recording_offset_ms` | 与该步骤的回放接口使用同一录像和毫秒偏移，0 表示录像起点。无录像或无法定位时两项均省略，不影响判定。 |
+
+正式服务可[开启失败截图](../backend/README.md#保存失败截图)，默认关闭。开启后，同一会话的 `observe`、`act` 需串行调用，重叠请求返回 409 `RUN_CONFLICT`。截图采集失败不改变原始步骤结果。
+
+`GET /api/runs/{runId}/artifacts` 返回该运行的 `artifacts`。内置截图的 `source_ref` 为 `/api/runs/{runId}/artifacts/screenshots/{step}`。该地址支持 GET 和 HEAD，成功返回 200、`image/jpeg` 和 `Cache-Control: private, no-store`。步号范围为 1 至 2147483647，非法步号返回 400 `INVALID_STEP_NO`，该运行与步号没有内置图片时返回 404 `SCREENSHOT_NOT_FOUND`。会话停止不影响读取。
 
 `GET /runs/{runId}`，由罗权负责。查到任务返回 HTTP 200，找不到返回 HTTP 404 与 `RUN_NOT_FOUND`。请求失败由 HTTP 状态表示，任务执行失败由响应体里的任务状态表示。
 
@@ -79,7 +93,7 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 | --- | --- | --- |
 | `POST /api/v1/sessions` | `run_id`、`start_url`，以及约定的项目、视口、超时和可选 Profile 配置 | HTTP 202，`{"session_id":"session_001","status":"starting","poll_after_ms":500}`。任务模块按返回的间隔查会话。 |
 | `GET /api/v1/sessions/{id}` | 会话编号 | `starting/running/stopped/failed`。可预览时提供 `preview_url`，失败时提供 `status_reason`。任务层将可预览的 `running` 映射为公开会话的 `ready`。 |
-| `POST /api/v1/sessions/{id}/observe` | 运行编号和约定的观察参数 | 页面 URL、标题和用于决策的观察结果。是否带截图引用按浏览器和 Agent 的实际联调确定。 |
+| `POST /api/v1/sessions/{id}/observe` | `run_id`、`step_no`，与同次运行的 `/act` 共用步号序列 | 返回页面 URL、标题和观察结果。启用执行记录时，独立观察记为 `observe` 步骤，成功时 `observation` 保存页面标题。动作内部读取页面不额外占用步号。 |
 | `POST /api/v1/sessions/{id}/act` | `run_id`、`step_no` 和动作对象 | 动作结果、变化、可选新观察及产物引用。动作执行失败仍可返回 HTTP 200 与 `status: "failed"`，会话不存在等请求错误按 HTTP 状态处理。 |
 | `PATCH /api/v1/sessions/{id}` | 会话编号及停止操作，具体请求体待确认 | 停止会话或返回失败原因。由会话生命周期负责人处理。 |
 
@@ -141,7 +155,7 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 **产物登记**由阮永斌提供已可读取的文件引用，王子毅按运行归档。source_ref 必须是可直接 GET 的地址，且与会话生命周期无关。会话关闭或超时回收后仍须可访问，产物存放在独立路径，会话销毁后仍保留。输入建议包含 `run_id`、`session_id`、`kind`、`name`、`source_ref`，可定位时附 `step_no`，录像附 `recording_started_at`。成功返回 `{"run_id":"run_001","artifact_id":"artifact_001"}`，文件不可读或归属不明时返回登记错误。
 
-**回放与下载**若纳入 MVP，拟用 `GET /runs/{runId}/artifacts` 查询产物，返回产物编号、类型、名称和可访问的播放或下载地址。回放步骤带相对录像起点的毫秒数，便于点击跳转。需要验证会话关闭后文件仍可获取，以及单次运行的录像归属。
+**回放与下载**通过 `GET /api/runs/{runId}/artifacts` 查询截图和下载文件，按 `source_ref` 读取。内置失败截图由服务保存，其他文件由提供方保证可读。已登记录像时，通过 `GET /api/runs/{runId}/replay?step_no=2` 获取录像引用及相对起点的毫秒偏移。
 
 **评测**由王子毅调用任务执行入口，输入用例、目标、测试页入口和预期结果，记录实际结果、判定、运行编号及证据。批量评测对前端开放与否、接口路径和用例范围随 MVP 一起确认。Profile、参数化工作流及人工审批另按已确认范围补契约。
 

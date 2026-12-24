@@ -23,7 +23,7 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 ## 运行详情查询接口
 
-默认服务把同一个 SQLite 仓库传给任务服务和 `server.Deps.History`。任务创建后即可查询时间轴。通过本服务的会话和动作接口执行时，浏览器回执自动进入任务详情与评测查询。独立 Python Worker 目前仍使用 MockBrowser，需由执行侧接入真实浏览器接口才会产生这些回执。
+默认服务把同一个 SQLite 仓库传给任务服务和 `server.Deps.History`。任务创建后即可查询时间轴。Python 执行模块通过 `BrowserToolsClient` 调用会话和动作接口，浏览器回执自动进入任务详情与评测查询。
 
 要使用模拟记录，在 `backend` 目录执行 `go run ./cmd/api -demo`，确保监听端口空闲。该模式跳过 SQLite、RabbitMQ 和浏览器初始化，只提供健康检查和四个只读查询，包含同一会话 `session_001` 的两次运行。文件和录像仅提供模拟元数据，没有下载或播放服务。当前仅供本地联调，尚未接入用户鉴权。
 
@@ -44,7 +44,7 @@ Invoke-RestMethod "$run/evaluation"
 | `/timeline` | `steps` 按 `step_no` 升序。每步含 `run_id`、`session_id`、`step_no`、`occurred_at`（RFC 3339）、`action`、`change`、`status`。可选字段为 `element_id`、`target`、`observation` 和 `error`。错误包含 `code`、`message`、`retryable`。 |
 | `/artifacts` | `artifacts` 每项含 `artifact_id`、`run_id`、`session_id`、`kind`（`screenshot` 或 `download`）。已知来源时带 `step_no`。不返回本地文件路径。 |
 | `/replay?step_no=2` | 必须提供一个十进制步号，范围 1 至 2147483647。返回 `step_no`、录像引用 `recording_ref` 和相对录像开始的毫秒数 `offset_ms`，允许偏移为 0。 |
-| `/evaluation` | 返回执行状态 `status`、预期标题 `expected`、实际标题 `actual`、评测结论 `passed`。未通过时有 `reason`，能定位失败步骤时有 `failed_step`。执行成功但标题不符也会返回 `passed: false`。 |
+| `/evaluation` | 返回执行状态 `status`、预期标题 `expected`、实际标题 `actual`、评测结论 `passed`。未通过时有 `reason`，能定位失败步骤时有 `failed_step` 和 `evidence`。执行成功但标题不符也会返回 `passed: false`。 |
 
 例如，`run_failed` 第 2 步点击超时，对应截图 `artifact_2` 和录像 `demo_failed.mp4` 的第 12250 毫秒。查询该运行的评测结果会得到 HTTP 200。
 
@@ -56,9 +56,18 @@ Invoke-RestMethod "$run/evaluation"
   "actual": "",
   "passed": false,
   "failed_step": 2,
-  "reason": "ACTION_TIMEOUT 点击超时"
+  "reason": "ACTION_TIMEOUT 点击超时",
+  "evidence": {
+    "action": "click",
+    "error_code": "ACTION_TIMEOUT",
+    "screenshot_id": "artifact_2",
+    "recording_ref": "demo_failed.mp4",
+    "recording_offset_ms": 12250
+  }
 }
 ```
+
+示例截图只有编号。若截图登记了公开的 `source_ref`，`evidence.screenshot` 会返回该地址。录像未就绪或时间异常时省略录像字段，仍可查看失败原因和已有截图。产物补登记后，重新请求评测即可看到新证据。批量评测的完整报告和中断报告都会在 `Results` 中保留查询当时的证据。
 
 `run_ok` 的第 2 步位于 `demo_ok.mp4` 的第 3000 毫秒，预期和实际标题均为「销售概览」，评测通过。
 
@@ -69,7 +78,7 @@ Invoke-RestMethod "$run/evaluation"
 | 400 | `INVALID_STEP_NO` | 步号缺失、重复或格式、范围不正确 |
 | 404 | `RUN_NOT_FOUND` | 未找到运行，优先于步号检查 |
 | 404 | `REPLAY_NOT_FOUND` | 运行存在，但找不到录像或指定步骤 |
-| 409 | `EVALUATION_UNAVAILABLE` | 当前状态或预期值尚不满足评测条件 |
+| 409 | `EVALUATION_UNAVAILABLE` | 任务尚未成功或失败、创建时未设预期标题，或成功任务缺少实际标题。具体原因见 `message` |
 | 500 | `INVALID_REPLAY_DATA` | 录像或步骤时间缺失，或步骤早于录像开始 |
 | 500 | `ENCODING_FAILED` | 响应无法编码为 JSON |
 | 500 | `RUN_HISTORY_ERROR` | 运行记录读写失败 |
@@ -79,12 +88,27 @@ Invoke-RestMethod "$run/evaluation"
 ## 执行模块如何写入运行记录
 
 1. `POST /runs` 接收 `goal` 和 `startUrl`。标题用例另传 `expectedTitle`，仅写入本地评测表，不发给模型。普通任务省略该字段，仍可查询时间轴，标题评测返回 409。
-2. 在 `POST /api/v1/sessions` 中携带任务的 `run_id`。复用会话时，新任务第一次调用 `POST /api/v1/sessions/{id}/act` 会绑定该会话。一个运行只能绑定一个会话。独立建会话可省略运行编号。
-3. 每次 `/act` 使用已创建的 `run_id` 和新的正整数 `step_no`。当前支持 open、click。执行前先占用步号，重复步号、跨会话或已结束的运行返回 409 `RUN_CONFLICT`，未知运行返回 404。客户端断开后服务仍尝试保存回执。遇到写入错误先核对页面及时间轴，未确认动作结果前避免重复点击。
-4. Worker 先发送 running，待动作回执全部返回再发送 completed 或 failed。评测使用最后一次成功动作观察到的标题。失败步的错误码、消息和重试标记随时间轴保存。任务错误消息与末步一致时，详情使用该步的具体错误码。
+2. 在 `POST /api/v1/sessions` 中携带任务的 `run_id`。复用会话时，新任务第一次调用 `/observe` 或 `/act` 会绑定该会话。一个运行只能绑定一个会话。独立建会话可省略运行编号。
+3. 每次 `/observe` 或 `/act` 使用已创建的 `run_id` 和新的正整数 `step_no`，两类请求共用步号序列。执行前先占用步号，重复步号、跨会话或已结束的运行返回 409 `RUN_CONFLICT`，未知运行返回 404。客户端断开后服务仍尝试保存回执。遇到写入错误先核对页面及时间轴，未确认动作结果前避免重复点击。
+4. Worker 先发送 running，待所有回执返回再发送 completed 或 failed。按步号取最后一次成功的 observe、open 或 click 返回的页面标题。成功任务缺少该标题时返回 409，不回退到更早的页面或从 Agent 的结果文本猜测标题。失败步的错误码、消息和重试标记随时间轴保存。任务错误消息与末步一致时，详情使用该步的具体错误码。
 5. 动作回执可带 screenshot 或 download 类型的 `artifacts`。文件提供方也可以调用 `repo.RegisterStepArtifact(ctx, runID, sessionID, step, kind, ref)` 补登记，录像完成后调用 `repo.RegisterRecording(ctx, runID, sessionID, recording)`。引用限无凭据、无查询串和片段的 HTTP(S) 地址或站内绝对路径。文件提供方负责保证可读取，评测服务仅保存引用，不代取、不合成录像。产物查询通过 `source_ref` 返回地址。
 
-首次启动自动新增 `run_expectations`、`run_step_details`、`run_assets`，保留已有任务和步骤。升级前可在停服后备份 SQLite 文件。回退旧版本时保留新增表即可，旧代码不会读它们。
+首次启动自动补建 `run_expectations`、`run_step_details`、`run_assets` 和 `run_screenshots`，保留已有任务和步骤。升级前可在停服后备份 SQLite 文件。回退旧版本可保留新增表，旧服务无法提供新截图的读取接口。
+
+### 保存失败截图
+
+默认关闭。在可信本地环境启动正式服务前设置 `$env:MBA_CAPTURE_FAILURES='1'`。截图可能包含页面隐私，当前接口没有用户鉴权。关闭采集只影响新步骤，历史图片仍可读取，随对应产物删除而清除。数据库和备份都应按敏感数据保管。
+
+开启后，服务在保存失败的 observe、open 或 click 回执后，通过 Chrome 截取当前视口。已有截图时保留原引用。单张 JPEG 上限 4 MiB，采集与归档共用 3 秒超时。截图失败会记录日志，原始步骤错误照常返回。为避免下一步改变页面，同一会话的并发 observe 或 act 返回 409 `RUN_CONFLICT`，请按顺序调用。
+
+通过 `/api/runs/{runId}/artifacts` 返回的 `source_ref` 读取图片。末步失败且评测可用时，`evidence.screenshot` 指向同一地址。成功执行但标题不符不会触发截图。演示模式不采集图片。
+
+在 `backend` 目录运行以下命令，会用临时数据库和无头 Chrome 验证会话结束后图片仍能解码、运行隔离和写入回滚。测试直接传入 Worker 状态，无需模型和 RabbitMQ。
+
+```powershell
+$env:MBA_TEST_CHROME='1'
+go test -count=1 -v ./internal/server -run 'FailureScreenshot|ExclusiveStep'
+```
 
 ### 验证与批量评测
 
@@ -97,6 +121,8 @@ Invoke-RestMethod "$run/evaluation"
 ```
 
 运行 `go run ./cmd/evaluate -api http://127.0.0.1:8080 -timeout 2m cases.json` 会依次创建任务，按运行编号轮询并输出 JSON 汇总。每条任务都可能触发模型调用。超时只停止等待，不取消已创建的任务。编译后的程序退出码 0 表示全通过，1 表示有判定未通过，2 表示参数、接口或等待错误。
+
+用例判定未通过时继续执行下一条。等待超时或接口出错时停止提交后续用例，错误写入标准错误流。若已有判定，标准输出保留这些结果，并在 JSON 中增加 `Partial: true` 和计划用例数 `Total`。通过率 `PassRate` 按 `Passed / len(Results)` 计算。例如计划 4 条，前两条一条通过、一条未通过，第 3 条超时，则报告包含 2 条结果，通过率为 0.5。没有任何判定时不输出报告，完整报告格式不变。
 
 ### 独立内存测试
 

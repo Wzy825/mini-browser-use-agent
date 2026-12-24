@@ -102,6 +102,11 @@ func createTable(ctx context.Context, db *sql.DB) error {
 	CREATE UNIQUE INDEX IF NOT EXISTS one_recording_per_run
 	ON run_assets(run_id) WHERE kind='recording';
 
+	CREATE TABLE IF NOT EXISTS run_screenshots (
+		asset_id INTEGER PRIMARY KEY REFERENCES run_assets(id) ON DELETE CASCADE,
+		jpeg BLOB NOT NULL CHECK(length(jpeg) BETWEEN 1 AND 4194304)
+	);
+
 	CREATE TABLE IF NOT EXISTS outbox (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		message_id TEXT NOT NULL UNIQUE,

@@ -1,25 +1,53 @@
 import './BrowserPreview.css'
+import useRemoteInput from '../hooks/useRemoteInput'
 import { useEffect, useRef, useState } from 'react'
 
 // 每次连接独立管理画面和错误，避免旧连接影响新会话。
-function PreviewStream({ previewUrl, sessionId, onRetry }) {
+const DISCONNECT_GRACE_MS = 3000
+
+// 静态画面使用独立的临时地址，实时连接关闭后仍能显示。
+function LastFrame({ blob }) {
+  const imageRef = useRef(null)
+  useEffect(() => {
+    const url = URL.createObjectURL(blob)
+    imageRef.current.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [blob])
+
+  return <img ref={imageRef} className="browser-preview__image" alt="浏览器最后一帧（静态）" />
+}
+
+function PreviewStream({
+  previewUrl,
+  sessionId,
+  onRetry,
+  onDisconnect,
+  lastFrame,
+  isControlling,
+}) {
   const [connectionError, setConnectionError] = useState('')
   const [hasFrame, setHasFrame] = useState(false)
+
   //保存显示浏览器画面的img元素
   const imageRef = useRef(null)
   //保存当前图片的临时url,用于释放旧图片资源
   const imageUrlRef = useRef(null)
+  useRemoteInput(imageRef, isControlling && hasFrame && !connectionError)
 
   useEffect(() => {
     const image = imageRef.current
+    let pendingFrame
+    let receivedFrame = false
     let isAttached = false
     let stopped = false
+    let disconnectTimer
     let socket
     const timer = setTimeout(() => fail('等待预览首帧超时'), 15000)
 
     // 主动离开时只释放资源，不显示断线提示。
     function stop() {
       stopped = true
+      clearTimeout(disconnectTimer)
       clearTimeout(timer)
       if (socket) {
         socket.onmessage = null
@@ -49,11 +77,14 @@ function PreviewStream({ previewUrl, sessionId, onRetry }) {
       return
     }
 
-    // 仅在第一张图片加载成功后更新 React 状态。
+    // 只缓存成功显示的图片。用 ref 更新每一帧，避免频繁重渲染。
     image.onload = () => {
-      clearTimeout(timer)
-      image.onload = null
-      setHasFrame(true)
+      lastFrame.current = pendingFrame
+      if (!receivedFrame) {
+        receivedFrame = true
+        clearTimeout(timer)
+        setHasFrame(true)
+      }
     }
     image.onerror = () => fail('预览图片解码失败')
 
@@ -86,6 +117,7 @@ function PreviewStream({ previewUrl, sessionId, onRetry }) {
         if (event.data.size <= 16) return fail('预览图片数据不完整')
         // 去掉 16 字节的帧头，提取 JPEG 图片
         const blob = event.data.slice(16, event.data.size, 'image/jpeg')
+        pendingFrame = { sessionId, blob }
         //创建新图片的临时地址
         const newUrl = URL.createObjectURL(blob)
         //保存上一帧的图片地址
@@ -101,43 +133,88 @@ function PreviewStream({ previewUrl, sessionId, onRetry }) {
       }
     }
     
-    socket.onerror = () => fail(isAttached ? '预览连接已断开' : '无法连接预览服务')
-    socket.onclose = () => fail('预览连接已断开')
+    function handleDisconnect() {
+      // 同一次断线可能先触发 error，再触发 close，只查询一次。
+      if (stopped || disconnectTimer !== undefined) return
+      const message = isAttached ? '预览连接已断开' : '无法连接预览服务'
+      if (!onDisconnect) return fail(message)
+
+      // 等待任务状态更新，暂时保留最后一帧。任务结束时卸载组件会取消提示。
+      clearTimeout(timer)
+      disconnectTimer = setTimeout(() => fail(message), DISCONNECT_GRACE_MS)
+      onDisconnect()
+    }
+
+    socket.onerror = handleDisconnect
+    socket.onclose = handleDisconnect
     return stop
-  }, [previewUrl, sessionId])
+  }, [previewUrl, sessionId, onDisconnect, lastFrame])
 
   if (connectionError) {
+    const snapshot = lastFrame.current?.sessionId === sessionId ? lastFrame.current.blob : null
     return (
-      <div className="browser-preview__placeholder browser-preview__placeholder--failed">
-        <strong role="alert">{connectionError}</strong>
-        <button type="button" className="secondary-button" onClick={onRetry}>
-          重新连接
-        </button>
-      </div>
+      <>
+        {snapshot && <LastFrame blob={snapshot} />}
+        <div className={`${snapshot ? 'browser-preview__notice' : 'browser-preview__placeholder'} browser-preview__placeholder--failed`}>
+          <strong role="alert">{connectionError}</strong>
+          <button type="button" className="secondary-button" onClick={onRetry}>
+            重新连接
+          </button>
+        </div>
+      </>
     )
   }
 
   return (
     <>
       {!hasFrame && <div className="browser-preview__placeholder" role="status">正在连接预览…</div>}
-      <img ref={imageRef} hidden={!hasFrame} className="browser-preview__image" alt="浏览器实时画面" />
+      <img
+        ref={imageRef}
+        hidden={!hasFrame}
+        className="browser-preview__image"
+        alt="浏览器实时画面"
+        tabIndex={isControlling ? 0 : undefined}
+        draggable={false}
+      />
     </>
   )
 }
 
-export default function BrowserPreview({ session, error, address }) {
+export default function BrowserPreview({
+  session,
+  error,
+  address,
+  runStatus,
+  onDisconnect,
+  blockedReason,
+  isControlling = false,
+}) {
+  const lastFrame = useRef(null)
   const [attempt, setAttempt] = useState(0)
-  const isFailed = Boolean(error) || session?.status === 'failed'
-  const isReady = !isFailed && session?.status === 'ready'
+  // 任务结束后，会话信息仍可能是 ready。此时卸载 PreviewStream，让它清理连接。
+  const completed = runStatus === 'succeeded'
+  const taskFailed = runStatus === 'failed'
+  const isFailed = !completed && (taskFailed || Boolean(error) || session?.status === 'failed')
+  const isReady = !completed && !isFailed && session?.status === 'ready'
   const previewUrl = session?.previewUrl
   const sessionId = session?.sessionId
+  const streaming = isReady && previewUrl && sessionId
+  const snapshot = (completed || taskFailed || blockedReason) &&
+    (!sessionId || lastFrame.current?.sessionId === sessionId) && lastFrame.current?.blob
 
-  let title = '浏览器启动中'
+  let title = '正在启动浏览器'
   let description = ''
 
-  if (isFailed) {
+  if (completed) {
+    title = '任务已完成，实时预览已结束'
+  } else if (taskFailed) {
+    title = '任务执行失败'
+    description = error?.message || (typeof error === 'string' && error) || '未提供失败原因'
+  } else if (isFailed) {
     title = '浏览器启动失败'
-    description = error?.message ?? '浏览器会话启动失败'
+    description = error?.message || (typeof error === 'string' && error) || '浏览器会话启动失败'
+  } else if (runStatus === 'blocked') {
+    title = '任务执行受阻'
   } else if (isReady) {
     title = '浏览器会话已就绪'
   }
@@ -157,17 +234,27 @@ export default function BrowserPreview({ session, error, address }) {
       )}
 
 
-      {/*会话就绪且存在预览地址时展示画面 */}
-      {isReady && previewUrl && sessionId ? (
+      {blockedReason && (
+        <div className="browser-preview__notice" role="status">
+          <strong>任务执行受阻</strong>
+          <p>{blockedReason}</p>
+        </div>
+      )}
+      {streaming ? (
         <PreviewStream
+          lastFrame={lastFrame}
           key={JSON.stringify([sessionId, previewUrl, attempt])}
           sessionId={sessionId}
           previewUrl={previewUrl}
+          onDisconnect={onDisconnect}
           onRetry={() => setAttempt(count => count + 1)}
+          isControlling={isControlling}
         />
-      ) : (
+      ) : snapshot && <LastFrame blob={snapshot} />}
+
+      {!streaming && !blockedReason && (
         <div
-          className={`browser-preview__placeholder ${
+          className={`${snapshot ? 'browser-preview__notice' : 'browser-preview__placeholder'} ${
             isFailed ? 'browser-preview__placeholder--failed' : ''
           }`}
           role={isFailed ? 'alert' : 'status'}

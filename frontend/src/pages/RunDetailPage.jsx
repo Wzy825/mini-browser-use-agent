@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 import BrowserPreview from '../components/BrowserPreview'
+import ApprovalPanel from '../components/ApprovalPanel'
+import { approvalFields, approvalMessages } from '../mocks/approvals'
 import { Link, useParams } from 'react-router-dom'
+import RunStatusBadge from '../components/RunStatusBadge'
+import { POLLING_STATUSES } from '../constants/runStatus'
 import './RunDetailPage.css'
 import { runsApi, useGetRunQuery, useSubmitRunActionMutation } from '../api/runsApi'
 import {Button, Space, Divider} from 'antd'
-import { Pause, Square, Play} from 'lucide-react'
+import { Pause, Square, Play, Hand, Undo2} from 'lucide-react'
 
 function RunToggleButton({ runId, status, stale }) {
   const [submitAction, { isLoading, isSuccess, error }] = useSubmitRunActionMutation()
@@ -51,12 +55,13 @@ export default function RunDetailPage() {
 
   // 只读缓存来决定轮询间隔，这个 Hook 本身不会发请求。
   const { currentData, error: queryError } = runsApi.endpoints.getRun.useQueryState(runId)
-  const shouldPoll = ['pending', 'running', 'paused'].includes(currentData?.status)
+  const shouldPoll = POLLING_STATUSES.includes(currentData?.status)
     && queryError?.status !== 404
 
   // 首次进入立即查询。任务结束后间隔变为 0，离开详情页时自动取消订阅。
   const {
     currentData: run,
+    refetch,
     isFetching,
     error,
   } = useGetRunQuery(runId, {
@@ -66,6 +71,17 @@ export default function RunDetailPage() {
 
   // 样例仅影响预览显示，不修改保存的任务。
   const [previewExample, setPreviewExample] = useState('current')
+  //模拟人工接管状态，默认仅观看
+  const [isControlling, setIsControlling] = useState(false)
+  //切换人工接管状态
+  function handleToggleControl() {
+    setIsControlling(prev => !prev)
+  }
+
+  // 切换任务或预览样例时，回到仅观看模式。
+  useEffect(() => {
+    setIsControlling(false)
+  }, [runId, previewExample])
 
   // 已有任务数据时，后台请求不会打断浏览器预览。
   if (!run && isFetching) {
@@ -86,7 +102,13 @@ export default function RunDetailPage() {
 
   // 默认展示任务查询结果；切换样例时只替换传给预览组件的数据。
   let previewSession = run.session
-  let previewError = run.error
+  // Agent 受阻不代表浏览器启动失败。
+  const blocked = run.status === 'blocked'
+  const reason = run.error?.message || (typeof run.error === 'string' && run.error)
+  const blockedReason = reason && reason !== 'blocked'
+    ? reason
+    : run.result?.outputs?.at(-1)?.summary || '任务执行受阻，请查看执行步骤。'
+  let previewError = blocked ? null : run.error
 
   if (previewExample === 'starting') {
     previewSession = null
@@ -105,7 +127,10 @@ export default function RunDetailPage() {
       message: '浏览器启动超时，请稍后重新创建任务。',
     }
   }
-
+  //判断当前任务是否为前端模拟任务
+  const isMockRun = 
+    runId.startsWith('demo_') ||
+    runId.startsWith('mock_')
   return (
     <main className="run-detail-page">
       {error && (
@@ -121,15 +146,7 @@ export default function RunDetailPage() {
 
           <h1>Mini Browser Use Agent</h1>
 
-          <span className={`status-badge status-badge--${run.status}`}>
-            {({
-              pending: '启动中',
-              running: '运行中',
-              paused: '已暂停',
-              succeeded: '已完成',
-              failed: '失败',
-            })[run.status] || run.status}
-          </span>
+          <RunStatusBadge status={run.status} />
 
           {/* 垂直分割线 */}
           <Divider orientation="vertical" />
@@ -164,15 +181,46 @@ export default function RunDetailPage() {
 
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">
-        <BrowserPreview session={previewSession} error={previewError}
+        <BrowserPreview
+          //传递人工接管状态
+          isControlling={import.meta.env.DEV && isControlling}
+          key={JSON.stringify([runId, previewExample])}
+          session={previewSession}
+          error={previewError}
+          blockedReason={blocked && previewExample === 'current' ? blockedReason : undefined}
+          runStatus={previewExample === 'current' ? run.status : undefined}
+          onDisconnect={previewExample === 'current' && !isMockRun ? refetch : undefined}
           address={previewExample === 'current' ? run.startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
+          {/*开发阶段模拟人工接管 */}
+          {import.meta.env.DEV && (
+            <Button
+              type={isControlling ? 'default' : 'primary'}
+              icon={isControlling ? <Undo2 /> : <Hand />}
+              onClick={handleToggleControl}
+              size="large"
+              block
+            >
+              {isControlling ? '归还控制权（模拟）':'人工接管（模拟）'}
+            </Button>
+          )}
+          {import.meta.env.DEV && (
+            <details className="run-information-section approval-demo">
+              <summary>审批样例（仅预览）</summary>
+              <ApprovalPanel messages={approvalMessages} fields={approvalFields} />
+            </details>
+          )}
           <section className="run-information-section">
             <p className="section-eyebrow">任务</p>
             <h2>{run.goal || '浏览器任务'}</h2>
             <dl className="run-metadata">
               <dt>运行编号</dt><dd>{run.runId}</dd>
-              <dt>测评</dt><dd><Link to={`/evaluation?runId=${encodeURIComponent(runId)}`}>查看本次测评</Link></dd>
+              {!isMockRun && 
+                <>
+                  <dt>测评</dt>
+                  <dd><Link to={`/evaluation?runId=${encodeURIComponent(runId)}`}>查看本次测评</Link></dd>
+                </>
+              }
               <dt>测试页地址</dt><dd>{run.startUrl || '未记录'}</dd>
             </dl>
           </section>

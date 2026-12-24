@@ -1,4 +1,5 @@
 import { configureStore } from '@reduxjs/toolkit'
+import { setupListeners } from '@reduxjs/toolkit/query'
 import { runsApi } from '../api/runsApi'
 
 // 创建全局 Redux Store
@@ -13,3 +14,6 @@ export const store = configureStore({
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware().concat(runsApi.middleware),
 })
+
+// 让 RTK Query 感知标签页可见性和窗口焦点变化。
+setupListeners(store.dispatch)

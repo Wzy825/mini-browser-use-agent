@@ -36,3 +36,9 @@
   gap: 12px;
   margin-bottom: 16px;
 }
+
+@media (max-width: 760px) {
+  .evaluation-page .screenshot-link {
+    min-height: 44px;
+  }
+}

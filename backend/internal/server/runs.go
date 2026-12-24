@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"minibrowser/backend/internal/evaluation"
 	"minibrowser/backend/internal/runs"
@@ -91,18 +92,22 @@ func replay(w http.ResponseWriter, r *http.Request, run evaluation.RunSnapshot) 
 }
 
 func evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot) {
-	if run.Status == "succeeded" && run.Actual == "" && len(run.Steps) == 0 {
+	switch {
+	case run.Status != "succeeded" && run.Status != "failed":
+		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "当前状态暂不能评测")
+		return
+	case strings.TrimSpace(run.Expected) == "":
+		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "创建任务时未设置预期标题 expectedTitle")
+		return
+	case run.Status == "succeeded" && strings.TrimSpace(run.Actual) == "":
 		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "没有可核对的页面标题")
 		return
 	}
-	verdict, err := evaluation.JudgeTitle(run.TitleCase, run.Steps)
+	verdict, err := run.JudgeTitle()
 	if err != nil {
 		log.Printf("judge title: %v", err)
 		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "当前运行暂不能评测")
 		return
-	}
-	if verdict.Status == "failed" && verdict.FailedStep == 0 && run.Failure != "" {
-		verdict.Reason = run.Failure
 	}
 	writeJSON(w, http.StatusOK, verdict)
 }

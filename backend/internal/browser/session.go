@@ -36,10 +36,18 @@ type Session struct {
 
 	stopOnce  sync.Once
 	obsMu     sync.Mutex
-	elemByID  map[string]int
-	liveMu    sync.Mutex // ← 新增
-	liveSubs  map[chan []byte]struct{}
-	lastFrame []byte
+	elemByID  map[string]int  // 当前这批编号 → backendNodeId
+	elemSeq   int             // 会话内单调编号，跨 observe 不复用
+	knownIDs  map[string]bool // 历史发过的编号：不在当前表里但出现过 → stale
+	elemAt    time.Time       // 最近一次 observe 时间（stale_after_ms 用）
+	liveMu    sync.Mutex
+	liveSubs  map[chan LiveFrame]struct{}
+	lastFrame *LiveFrame
+
+	// 导航归因（Network 事件写入，受 mu 保护）
+	netStatus     int
+	netErrText    string
+	mainRequestID string // 当前导航的主文档 requestId：子帧请求一律忽略
 }
 
 type SessionOptions struct {
@@ -91,7 +99,80 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		return nil, NewCodeError(ErrSessionNotReady, "初始化首屏失败")
 	}
 	s.pageID, s.pageSID = pageID, pageSID
+	// 主帧 id：Network 事件只认"当前导航的主文档"请求
+	var ft struct {
+		FrameTree struct {
+			Frame struct {
+				ID string `json:"id"`
+			} `json:"frame"`
+		} `json:"frameTree"`
+	}
+	mainFrameID := ""
+	if err := c.Call(startCtx, pageSID, "Page.getFrameTree", nil, &ft); err == nil {
+		mainFrameID = ft.FrameTree.Frame.ID
+	}
 
+	// 网络事件：导航失败/状态码归因（仅主文档请求，子帧 403 不算）
+	_ = c.Call(startCtx, pageSID, "Network.enable", nil, nil)
+	c.On("Network.requestWillBeSent", func(sid string, params json.RawMessage) {
+		if sid != pageSID {
+			return
+		}
+		var p struct {
+			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
+			FrameID   string `json:"frameId"`
+		}
+		if json.Unmarshal(params, &p) != nil {
+			return
+		}
+		if p.Type != "Document" || mainFrameID == "" || p.FrameID != mainFrameID {
+			return
+		}
+		s.mu.Lock()
+		s.mainRequestID = p.RequestID
+		s.netStatus = 0
+		s.netErrText = ""
+		s.mu.Unlock()
+	})
+	c.On("Network.responseReceived", func(sid string, params json.RawMessage) {
+		if sid != pageSID {
+			return
+		}
+		var p struct {
+			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
+			Response  struct {
+				Status int `json:"status"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.Type != "Document" {
+			return
+		}
+		s.mu.Lock()
+		if p.RequestID == s.mainRequestID {
+			s.netStatus = p.Response.Status
+		}
+		s.mu.Unlock()
+	})
+	c.On("Network.loadingFailed", func(sid string, params json.RawMessage) {
+		if sid != pageSID {
+			return
+		}
+		var p struct {
+			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
+			ErrorText string `json:"errorText"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.Type != "Document" {
+			return
+		}
+		s.mu.Lock()
+		if p.RequestID == s.mainRequestID {
+			s.netErrText = p.ErrorText
+		}
+		s.mu.Unlock()
+	})
 	// ④ 定视口（坐标基准，必须建会话时就定死）
 	if err := SetViewport(startCtx, c, pageSID, s.Viewport); err != nil {
 		s.Stop("设置视口失败")
@@ -123,7 +204,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	// 实时画面：Page 域要先 enable；收到帧就 ack 并广播
+	// 实时画面：Page 域要先 enable；收到帧 → 入队广播 → 再 ack（不 ack 只推第一帧）
 	_ = c.Call(startCtx, pageSID, "Page.enable", nil, nil)
 	c.On("Page.screencastFrame", func(sid string, params json.RawMessage) {
 		if sid != pageSID {
@@ -136,21 +217,21 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		if json.Unmarshal(params, &f) != nil {
 			return
 		}
-		// 必须 ack，否则只推第一帧
+		captured := time.Now()
+		jpg, err := base64.StdEncoding.DecodeString(f.Data)
+		if err == nil {
+			s.broadcastFrame(jpg, captured)
+		}
+		// 无论帧有没有被丢掉都要 ack，否则浏览器只推第一帧
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			_ = c.Call(ctx, pageSID, "Page.screencastFrameAck",
 				map[string]any{"sessionId": f.SessionID}, nil)
 		}()
-		jpg, err := base64.StdEncoding.DecodeString(f.Data)
-		if err != nil {
-			return
-		}
-		s.broadcastFrame(jpg)
 	})
 	_ = c.Call(startCtx, pageSID, "Page.startScreencast", map[string]any{
-		"format": "jpeg", "quality": 60,
+		"format": "jpeg", "quality": 70,
 		"maxWidth": 1440, "maxHeight": 900,
 		"everyNthFrame": 1,
 	}, nil)
@@ -201,6 +282,17 @@ func (s *Session) Reason() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.reason
+}
+
+// CaptureScreenshot 直接截取当前视口，避免复用导航前的实时预览帧。
+func (s *Session) CaptureScreenshot(ctx context.Context) ([]byte, error) {
+	var result struct {
+		Data []byte `json:"data"`
+	}
+	err := s.cdp.Call(ctx, s.pageSID, "Page.captureScreenshot", map[string]any{
+		"format": "jpeg", "quality": 80, "captureBeyondViewport": false,
+	}, &result)
+	return result.Data, err
 }
 
 func (s *Session) PageSession() string { return s.pageSID }
