@@ -4,6 +4,7 @@ export const RUN_STATUS_LABELS = {
     running: '运行中',
     paused: '已暂停',
     blocked: '执行受阻',
+    interrupt: '人工中断',
     succeeded: '已完成',
     failed: '失败',
 }
@@ -13,4 +14,6 @@ export const POLLING_STATUSES = [
     'pending',
     'running',
     'paused',
+    'blocked',
+    'interrupt',
 ]

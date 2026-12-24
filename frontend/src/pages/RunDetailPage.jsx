@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import BrowserPreview from '../components/BrowserPreview'
+import useTakeover from '../hooks/useTakeover'
 import ApprovalPanel from '../components/ApprovalPanel'
 import { approvalFields, approvalMessages } from '../mocks/approvals'
 import { Link, useParams } from 'react-router-dom'
@@ -71,7 +72,10 @@ export default function RunDetailPage() {
 
   // 样例仅影响预览显示，不修改保存的任务。
   const [previewExample, setPreviewExample] = useState('current')
-  //模拟人工接管状态，默认仅观看
+  // 模拟只用于本地样例；真实会话必须通过 HTTP + 当前 WS 租约确认。
+  const isMockRun = import.meta.env.VITE_USE_MOCK === 'true' || runId.startsWith('demo_') || runId.startsWith('mock_')
+  const realControl = !isMockRun && previewExample === 'current'
+  const takeover = useTakeover({runId, run, refetch, enabled: realControl, stale: Boolean(error)})
   const [isControlling, setIsControlling] = useState(false)
   //切换人工接管状态
   function handleToggleControl() {
@@ -127,10 +131,6 @@ export default function RunDetailPage() {
       message: '浏览器启动超时，请稍后重新创建任务。',
     }
   }
-  //判断当前任务是否为前端模拟任务
-  const isMockRun = 
-    runId.startsWith('demo_') ||
-    runId.startsWith('mock_')
   return (
     <main className="run-detail-page">
       {error && (
@@ -164,7 +164,7 @@ export default function RunDetailPage() {
             key={`${runId}:${run.status}`}
             runId={runId}
             status={run.status}
-            stale={Boolean(error)}
+            stale={Boolean(error) || takeover.busy || takeover.controlling || run.controlOwner === 'human'}
           />
 
           <Button
@@ -183,7 +183,10 @@ export default function RunDetailPage() {
       <div className="run-workspace">
         <BrowserPreview
           //传递人工接管状态
-          isControlling={import.meta.env.DEV && isControlling}
+          isControlling={realControl ? takeover.controlling : import.meta.env.DEV && isControlling}
+          simulateControl={!realControl && import.meta.env.DEV}
+          onControlChannel={realControl ? takeover.setChannel : undefined}
+          onControlError={realControl ? takeover.setControlError : undefined}
           key={JSON.stringify([runId, previewExample])}
           session={previewSession}
           error={previewError}
@@ -192,8 +195,22 @@ export default function RunDetailPage() {
           onDisconnect={previewExample === 'current' && !isMockRun ? refetch : undefined}
           address={previewExample === 'current' ? run.startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
+          {realControl && (
+            <section aria-label="人工接管">
+              <Button type={takeover.controlling ? 'default' : 'primary'}
+                size="large" block loading={takeover.busy}
+                disabled={!takeover.canTake && !takeover.canRelease}
+                icon={takeover.controlling ? <Undo2 /> : <Hand />}
+                onClick={takeover.canRelease ? takeover.release : takeover.take}>
+                {takeover.phase === 'taking' ? '正在接管…' : takeover.phase === 'releasing' ? '正在归还…' : takeover.canRelease ? '归还控制权' : '人工接管'}
+              </Button>
+              {takeover.controlling && <p role="status">你已接管浏览器，点击左侧实时画面后操作键鼠。</p>}
+              {takeover.canResume && <Button block onClick={takeover.resume}>继续执行（不接管）</Button>}
+              {takeover.controlError && <p role="alert" className="inline-error">{takeover.controlError}</p>}
+            </section>
+          )}
           {/*开发阶段模拟人工接管 */}
-          {import.meta.env.DEV && (
+          {!realControl && import.meta.env.DEV && (
             <Button
               type={isControlling ? 'default' : 'primary'}
               icon={isControlling ? <Undo2 /> : <Hand />}
@@ -233,6 +250,7 @@ export default function RunDetailPage() {
         <label htmlFor="preview-example">联调样例 · 预览状态</label>
         <select
           id="preview-example"
+          disabled={takeover.busy || takeover.controlling}
           value={previewExample}
           onChange={(event) => setPreviewExample(event.target.value)}
         >

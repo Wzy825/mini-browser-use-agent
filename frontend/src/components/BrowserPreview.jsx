@@ -1,5 +1,6 @@
 import './BrowserPreview.css'
 import useRemoteInput from '../hooks/useRemoteInput'
+import { createControlChannel } from '../api/controlChannel'
 import { useEffect, useRef, useState } from 'react'
 
 // 每次连接独立管理画面和错误，避免旧连接影响新会话。
@@ -24,15 +25,20 @@ function PreviewStream({
   onDisconnect,
   lastFrame,
   isControlling,
+  simulateControl,
+  onControlChannel,
+  onControlError,
 }) {
   const [connectionError, setConnectionError] = useState('')
   const [hasFrame, setHasFrame] = useState(false)
+  const [controlChannel, setControlChannel] = useState(null)
 
   //保存显示浏览器画面的img元素
   const imageRef = useRef(null)
   //保存当前图片的临时url,用于释放旧图片资源
   const imageUrlRef = useRef(null)
-  useRemoteInput(imageRef, isControlling && hasFrame && !connectionError)
+  const canSend = isControlling && hasFrame && !connectionError && (simulateControl || controlChannel?.held)
+  useRemoteInput(imageRef, Boolean(canSend), simulateControl ? undefined : controlChannel?.sendInput)
 
   useEffect(() => {
     const image = imageRef.current
@@ -42,11 +48,18 @@ function PreviewStream({
     let stopped = false
     let disconnectTimer
     let socket
+    let channel
     const timer = setTimeout(() => fail('等待预览首帧超时'), 15000)
 
     // 主动离开时只释放资源，不显示断线提示。
+    function revokeControl() {
+      channel?.close()
+      onControlChannel?.(null)
+    }
+
     function stop() {
       stopped = true
+      revokeControl()
       clearTimeout(disconnectTimer)
       clearTimeout(timer)
       if (socket) {
@@ -72,6 +85,7 @@ function PreviewStream({
 
     try {
       socket = new WebSocket(previewUrl)
+      channel = createControlChannel(socket, sessionId)
     } catch {
       fail('无法打开预览地址，请检查连接配置')
       return
@@ -84,6 +98,8 @@ function PreviewStream({
         receivedFrame = true
         clearTimeout(timer)
         setHasFrame(true)
+        setControlChannel(channel)
+        onControlChannel?.(channel)
       }
     }
     image.onerror = () => fail('预览图片解码失败')
@@ -100,7 +116,17 @@ function PreviewStream({
           return
         }
         if (!message?.type) return
-        if (message.type !== 'attached') return
+        if (message.type === 'closed') {
+          fail('浏览器会话已关闭')
+          return
+        }
+        if (message.type !== 'attached') {
+          if (isAttached && onControlChannel) {
+            const notice = channel.handle(message)
+            if (notice) onControlError?.(notice)
+          }
+          return
+        }
 
         if (message.session_id !== sessionId) {
           fail('浏览器会话编号不匹配')
@@ -136,6 +162,8 @@ function PreviewStream({
     function handleDisconnect() {
       // 同一次断线可能先触发 error，再触发 close，只查询一次。
       if (stopped || disconnectTimer !== undefined) return
+      revokeControl()
+      setControlChannel(null)
       const message = isAttached ? '预览连接已断开' : '无法连接预览服务'
       if (!onDisconnect) return fail(message)
 
@@ -148,7 +176,7 @@ function PreviewStream({
     socket.onerror = handleDisconnect
     socket.onclose = handleDisconnect
     return stop
-  }, [previewUrl, sessionId, onDisconnect, lastFrame])
+  }, [previewUrl, sessionId, onDisconnect, lastFrame, onControlChannel, onControlError])
 
   if (connectionError) {
     const snapshot = lastFrame.current?.sessionId === sessionId ? lastFrame.current.blob : null
@@ -173,7 +201,7 @@ function PreviewStream({
         hidden={!hasFrame}
         className="browser-preview__image"
         alt="浏览器实时画面"
-        tabIndex={isControlling ? 0 : undefined}
+        tabIndex={canSend ? 0 : undefined}
         draggable={false}
       />
     </>
@@ -188,6 +216,9 @@ export default function BrowserPreview({
   onDisconnect,
   blockedReason,
   isControlling = false,
+  simulateControl = false,
+  onControlChannel,
+  onControlError,
 }) {
   const lastFrame = useRef(null)
   const [attempt, setAttempt] = useState(0)
@@ -249,6 +280,9 @@ export default function BrowserPreview({
           onDisconnect={onDisconnect}
           onRetry={() => setAttempt(count => count + 1)}
           isControlling={isControlling}
+          simulateControl={simulateControl}
+          onControlChannel={onControlChannel}
+          onControlError={onControlError}
         />
       ) : snapshot && <LastFrame blob={snapshot} />}
 
