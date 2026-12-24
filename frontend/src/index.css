@@ -250,12 +250,15 @@ h3 {
   background-color: #eaf6e3;
 }
 
+.status-dot--interrupt,
+.status-badge--interrupt,
 .status-dot--paused,
 .status-badge--paused
 {
   --status-color: #e79000;
 }
 
+.status-badge--interrupt,
 .status-badge--paused
 {
   color: #945600;
@@ -334,6 +337,7 @@ h3 {
   .sidebar {
     display: flex;
     width: 100%;
+    overflow-x: auto;
     padding: 8px 12px;
     border-right: 0;
     border-bottom: 1px solid var(--border);

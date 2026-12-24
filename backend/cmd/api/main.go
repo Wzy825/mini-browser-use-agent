@@ -104,10 +104,11 @@ func main() {
 	mgr.SetProfileMark(profileStore)
 	// 9. 创建 Router，同时注入 Browser 和 Agent 依赖
 	router := server.NewRouter(server.Deps{
-		History:  repo,
-		Sessions: mgr,
-		Runs:     runHandler,
-		Profiles: profileStore,
+		CaptureFailures: os.Getenv("MBA_CAPTURE_FAILURES") == "1",
+		History:         repo,
+		Sessions:        mgr,
+		Runs:            runHandler,
+		Profiles:        profileStore,
 		RenameProfile: func(projectID, profileID, name string) (browser.RenameProfileResp, error) {
 			return browser.RenameProfile(profileStore, projectID, profileID,
 				browser.RenameProfileReq{Name: name}, time.Now())

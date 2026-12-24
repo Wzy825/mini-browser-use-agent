@@ -1,6 +1,6 @@
 import { Link, NavLink, Routes, Route } from 'react-router-dom'
 import HomePage from './pages/HomePage'
-import CreateRunPage from './pages/CreateRunPage'
+import RunsPage from './pages/RunsPage'
 import RunDetailPage from './pages/RunDetailPage'
 import { lazy, Suspense, useState } from 'react'
 const BrowserPage = lazy(() => import('./pages/BrowserPage'))
@@ -79,7 +79,7 @@ export default function App() {
               </Suspense>
             } />
             <Route path="/" element={<HomePage />} />
-            <Route path="/runs" element={<CreateRunPage />} />
+            <Route path="/runs" element={<RunsPage />} />
             <Route path="/runs/:runId" element={<RunDetailPage />} />
             <Route path="*" element={<div className="page-message"><h1>页面不存在</h1><Link to="/runs">返回任务</Link></div>} />
           </Routes>

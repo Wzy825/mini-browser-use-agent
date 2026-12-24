@@ -163,6 +163,9 @@ func (s *RunService) HandleExecutionResult(
 			result.RunID,
 			RunStatusRunning,
 		)
+		if errors.Is(err, ErrRunDeleted) {
+			return nil
+		}
 		return classifyExecutionResultError(err)
 	}
 
@@ -181,8 +184,36 @@ func (s *RunService) HandleExecutionResult(
 		result.Result,
 		result.Error,
 	)
+	if errors.Is(err, ErrRunDeleted) {
+		return nil
+	}
 
 	return classifyExecutionResultError(err)
+}
+
+func (s *RunService) DeleteRun(ctx context.Context, runID string) error {
+	messageID, err := generateMessageID()
+	if err != nil {
+		return fmt.Errorf("generate cancel message id: %w", err)
+	}
+
+	payload, err := json.Marshal(map[string]string{"run_id": runID})
+	if err != nil {
+		return fmt.Errorf("marshal cancel request: %w", err)
+	}
+
+	message := &OutboxMessage{
+		MessageID:  messageID,
+		RunID:      runID,
+		RoutingKey: "agent.cancel",
+		Payload:    string(payload),
+		Status:     OutboxStatusPending,
+		CreatedAt:  time.Now().UTC(),
+	}
+	if err := s.repo.DeleteWithOutbox(ctx, runID, message); err != nil {
+		return fmt.Errorf("delete run with cancel outbox: %w", err)
+	}
+	return nil
 }
 
 // classifyExecutionResultError 将 Repository 错误分类，

@@ -1,0 +1,227 @@
+/* 右侧创建面板与表单 */
+.create-panel
+{
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 28px 24px;
+  border-left: 1px solid var(--border);
+  background: #fffdfa;
+}
+
+.panel-heading
+{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-heading h2
+{
+  font-size: 22px;
+}
+
+.close-button
+{
+  display: grid;
+  font-size: 24px;
+  line-height: 1;
+  border: 0;
+  padding: 4px 8px;
+  background: transparent;
+  color: #84776a;
+  border-radius: 4px;
+}
+
+.create-form
+{
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 540px;
+}
+
+.form-field
+{
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  gap: 8px;
+}
+
+.form-field label
+{
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.form-field label span
+{
+  color: #cf331c;
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea
+{
+  width: 100%;
+  border: 1px solid #dcd3c8;
+  border-radius: 9px;
+  background: #fefdfb;
+  padding: 9px 12px;
+  color: #302b27;
+}
+
+/* 底部留出计数区域，长文本不会盖住字数。 */
+.goal-input, .task-select
+{
+  position: relative;
+}
+
+.goal-input textarea
+{
+  display: block;
+  height: 138px;
+  resize: none;
+  padding-bottom: 32px;
+}
+
+.goal-input span
+{
+  position: absolute;
+  bottom: 1px;
+  left: 1px;
+  right: 12px;
+  padding: 4px 0 7px;
+  text-align: right;
+  color: var(--muted);
+  background: #fefdfb;
+  border-radius: 0 0 0 9px;
+  pointer-events: none;
+  font-size: 12px;
+}
+
+.form-field input::placeholder,
+.form-field textarea::placeholder
+{
+  color: #a0968a;
+}
+
+.task-select select
+{
+  appearance: none;
+  padding-inline: 42px 34px;
+  cursor: pointer;
+  height: 42px;
+}
+
+.task-select svg
+{
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.task-select svg:first-child
+{
+  left: 14px;
+}
+
+.task-select svg:last-child
+{
+  right: 12px;
+}
+
+/* 整行可点击，原生复选框保留键盘操作。 */
+.task-switch
+{
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding: 18px 0;
+  cursor: pointer;
+}
+
+.task-switch svg
+{
+  align-self: start;
+  margin-top: 2px;
+}
+
+.task-switch small
+{
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.task-switch input
+{
+  appearance: none;
+  width: 44px;
+  height: 24px;
+  padding: 3px;
+  margin: 0;
+  border-radius: 20px;
+  background: #a39b94;
+  cursor: pointer;
+}
+
+.task-switch input::before
+{
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: white;
+  border-radius: 50%;
+}
+
+.task-switch input:checked
+{
+  background: #dc641e;
+}
+
+.task-switch input:checked::before
+{
+  transform: translateX(20px);
+}
+
+/* 提交按钮放在表单底部 */
+.form-submit
+{
+  margin-top: auto;
+  display: grid;
+  gap: 12px;
+}
+
+.form-submit button
+{
+  min-height: 52px;
+  font-size: 17px;
+  border-radius: 9px;
+  width: 100%;
+}
+
+@media (max-width: 900px)
+{
+  .create-panel
+  {
+    grid-row: 1;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .create-form
+  {
+    min-height: auto;
+  }
+}

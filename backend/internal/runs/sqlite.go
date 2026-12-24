@@ -57,7 +57,8 @@ func createTable(ctx context.Context, db *sql.DB) error {
 		result TEXT,
 		error  TEXT,
 		created_at TEXT NOT NULL,
-		updated_at TEXT NOT NULL
+		updated_at TEXT NOT NULL,
+		deleted_at TEXT
 	);
 
 	CREATE TABLE IF NOT EXISTS run_steps (
@@ -101,6 +102,11 @@ func createTable(ctx context.Context, db *sql.DB) error {
 	CREATE UNIQUE INDEX IF NOT EXISTS one_recording_per_run
 	ON run_assets(run_id) WHERE kind='recording';
 
+	CREATE TABLE IF NOT EXISTS run_screenshots (
+		asset_id INTEGER PRIMARY KEY REFERENCES run_assets(id) ON DELETE CASCADE,
+		jpeg BLOB NOT NULL CHECK(length(jpeg) BETWEEN 1 AND 4194304)
+	);
+
 	CREATE TABLE IF NOT EXISTS outbox (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		message_id TEXT NOT NULL UNIQUE,
@@ -122,5 +128,22 @@ func createTable(ctx context.Context, db *sql.DB) error {
 	`
 
 	_, err := db.ExecContext(ctx, schema)
+	if err != nil {
+		return err
+	}
+
+	var exists int
+	err = db.QueryRowContext(ctx,
+		"SELECT 1 FROM pragma_table_info('runs') WHERE name = 'deleted_at'",
+	).Scan(&exists)
+
+	if err == nil {
+		return nil
+	}
+	if err != sql.ErrNoRows {
+		return fmt.Errorf("chech deleted_at column: %w", err)
+	}
+
+	_, err = db.ExecContext(ctx, "ALTER TABLE runs ADD COLUMN deleted_at TEXT")
 	return err
 }
