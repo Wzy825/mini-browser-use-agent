@@ -2,7 +2,10 @@ import { useEffect } from 'react'
 
 // 仅在模拟接管期间采集，后续按后端协议替换发送逻辑。
 function emit(data) {
-  console.log('模拟接管', data)
+  const logData = data.type === 'keyboard'
+    ? { type: data.type, action: data.action }
+    : data
+  console.log('模拟接管', logData)
 }
 
 function position(event, image) {
