@@ -1,4 +1,5 @@
 import './BrowserPreview.css'
+import useRemoteInput from '../hooks/useRemoteInput'
 import { useEffect, useRef, useState } from 'react'
 
 // 每次连接独立管理画面和错误，避免旧连接影响新会话。
@@ -16,13 +17,22 @@ function LastFrame({ blob }) {
   return <img ref={imageRef} className="browser-preview__image" alt="浏览器最后一帧（静态）" />
 }
 
-function PreviewStream({ previewUrl, sessionId, onRetry, onDisconnect, lastFrame }) {
+function PreviewStream({
+  previewUrl,
+  sessionId,
+  onRetry,
+  onDisconnect,
+  lastFrame,
+  isControlling,
+}) {
   const [connectionError, setConnectionError] = useState('')
   const [hasFrame, setHasFrame] = useState(false)
+
   //保存显示浏览器画面的img元素
   const imageRef = useRef(null)
   //保存当前图片的临时url,用于释放旧图片资源
   const imageUrlRef = useRef(null)
+  useRemoteInput(imageRef, isControlling && hasFrame && !connectionError)
 
   useEffect(() => {
     const image = imageRef.current
@@ -158,12 +168,27 @@ function PreviewStream({ previewUrl, sessionId, onRetry, onDisconnect, lastFrame
   return (
     <>
       {!hasFrame && <div className="browser-preview__placeholder" role="status">正在连接预览…</div>}
-      <img ref={imageRef} hidden={!hasFrame} className="browser-preview__image" alt="浏览器实时画面" />
+      <img
+        ref={imageRef}
+        hidden={!hasFrame}
+        className="browser-preview__image"
+        alt="浏览器实时画面"
+        tabIndex={isControlling ? 0 : undefined}
+        draggable={false}
+      />
     </>
   )
 }
 
-export default function BrowserPreview({ session, error, address, runStatus, onDisconnect, blockedReason }) {
+export default function BrowserPreview({
+  session,
+  error,
+  address,
+  runStatus,
+  onDisconnect,
+  blockedReason,
+  isControlling = false,
+}) {
   const lastFrame = useRef(null)
   const [attempt, setAttempt] = useState(0)
   // 任务结束后，会话信息仍可能是 ready。此时卸载 PreviewStream，让它清理连接。
@@ -223,6 +248,7 @@ export default function BrowserPreview({ session, error, address, runStatus, onD
           previewUrl={previewUrl}
           onDisconnect={onDisconnect}
           onRetry={() => setAttempt(count => count + 1)}
+          isControlling={isControlling}
         />
       ) : snapshot && <LastFrame blob={snapshot} />}
 

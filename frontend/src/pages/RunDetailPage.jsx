@@ -8,7 +8,7 @@ import { POLLING_STATUSES } from '../constants/runStatus'
 import './RunDetailPage.css'
 import { runsApi, useGetRunQuery, useSubmitRunActionMutation } from '../api/runsApi'
 import {Button, Space, Divider} from 'antd'
-import { Pause, Square, Play} from 'lucide-react'
+import { Pause, Square, Play, Hand, Undo2} from 'lucide-react'
 
 function RunToggleButton({ runId, status, stale }) {
   const [submitAction, { isLoading, isSuccess, error }] = useSubmitRunActionMutation()
@@ -71,6 +71,17 @@ export default function RunDetailPage() {
 
   // 样例仅影响预览显示，不修改保存的任务。
   const [previewExample, setPreviewExample] = useState('current')
+  //模拟人工接管状态，默认仅观看
+  const [isControlling, setIsControlling] = useState(false)
+  //切换人工接管状态
+  function handleToggleControl() {
+    setIsControlling(prev => !prev)
+  }
+
+  // 切换任务或预览样例时，回到仅观看模式。
+  useEffect(() => {
+    setIsControlling(false)
+  }, [runId, previewExample])
 
   // 已有任务数据时，后台请求不会打断浏览器预览。
   if (!run && isFetching) {
@@ -171,6 +182,8 @@ export default function RunDetailPage() {
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">
         <BrowserPreview
+          //传递人工接管状态
+          isControlling={import.meta.env.DEV && isControlling}
           key={JSON.stringify([runId, previewExample])}
           session={previewSession}
           error={previewError}
@@ -179,6 +192,18 @@ export default function RunDetailPage() {
           onDisconnect={previewExample === 'current' && !isMockRun ? refetch : undefined}
           address={previewExample === 'current' ? run.startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
+          {/*开发阶段模拟人工接管 */}
+          {import.meta.env.DEV && (
+            <Button
+              type={isControlling ? 'default' : 'primary'}
+              icon={isControlling ? <Undo2 /> : <Hand />}
+              onClick={handleToggleControl}
+              size="large"
+              block
+            >
+              {isControlling ? '归还控制权（模拟）':'人工接管（模拟）'}
+            </Button>
+          )}
           {import.meta.env.DEV && (
             <details className="run-information-section approval-demo">
               <summary>审批样例（仅预览）</summary>
