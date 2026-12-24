@@ -28,6 +28,7 @@ function PreviewStream({
   simulateControl,
   onControlChannel,
   onControlError,
+  releaseOnClose = false,
 }) {
   const [connectionError, setConnectionError] = useState('')
   const [hasFrame, setHasFrame] = useState(false)
@@ -53,6 +54,7 @@ function PreviewStream({
 
     // 主动离开时只释放资源，不显示断线提示。
     function revokeControl() {
+      if (releaseOnClose && channel?.held) { try { channel.release() } catch { /* 断线时由后端清理租约 */ } }
       channel?.close()
       onControlChannel?.(null)
     }
@@ -176,7 +178,7 @@ function PreviewStream({
     socket.onerror = handleDisconnect
     socket.onclose = handleDisconnect
     return stop
-  }, [previewUrl, sessionId, onDisconnect, lastFrame, onControlChannel, onControlError])
+  }, [previewUrl, sessionId, onDisconnect, lastFrame, onControlChannel, onControlError, releaseOnClose])
 
   if (connectionError) {
     const snapshot = lastFrame.current?.sessionId === sessionId ? lastFrame.current.blob : null
@@ -219,6 +221,7 @@ export default function BrowserPreview({
   simulateControl = false,
   onControlChannel,
   onControlError,
+  releaseOnClose = false,
 }) {
   const lastFrame = useRef(null)
   const [attempt, setAttempt] = useState(0)
@@ -283,6 +286,7 @@ export default function BrowserPreview({
           simulateControl={simulateControl}
           onControlChannel={onControlChannel}
           onControlError={onControlError}
+          releaseOnClose={releaseOnClose}
         />
       ) : snapshot && <LastFrame blob={snapshot} />}
 

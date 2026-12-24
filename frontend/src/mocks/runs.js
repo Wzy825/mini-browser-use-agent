@@ -43,11 +43,14 @@ export function listRuns() {
   try {
     const runs = readRuns()
     // 本地修改过的样例仍显示在原来的位置。
-    const samples = sampleRuns.map(run => runs[run.runId] ?? run)
+    // null 表示已经删除的预置样例，避免刷新后重新出现。
+    const samples = sampleRuns
+      .map(run => Object.hasOwn(runs, run.runId) ? runs[run.runId] : run)
+      .filter(Boolean)
 
     // 排除已经展示过的样例，避免同一任务出现两次。
     const sampleIds = new Set(sampleRuns.map(run => run.runId))
-    const createdRuns = Object.values(runs).filter(run => !sampleIds.has(run.runId))
+    const createdRuns = Object.values(runs).filter(run => run && !sampleIds.has(run.runId))
 
     return [...samples, ...createdRuns.reverse()]
   } catch {
@@ -61,11 +64,11 @@ export async function getRun(runId) {
 
   // 先读取本地修改，未修改过的样例才使用初始状态。
   if (Object.hasOwn(runs, runId)) {
-    return runs[runId]
+    if (runs[runId]) return runs[runId]
+  } else {
+    const sample = sampleRuns.find(run => run.runId === runId)
+    if (sample) return sample
   }
-
-  const sample = sampleRuns.find(run => run.runId === runId)
-  if (sample) return sample
 
   // 模拟 Axios 的 HTTP 错误结构，页面可使用同样的错误处理。
   const error = new Error('任务不存在')
@@ -80,6 +83,18 @@ export async function getRun(runId) {
   }
 
   throw error
+}
+
+// 模拟删除：真实任务和演示任务均从当前 mock 列表移除。
+export async function deleteRun(runId) {
+  await getRun(runId)
+  const runs = readRuns()
+  if (sampleRuns.some(run => run.runId === runId)) {
+    runs[runId] = null
+  } else {
+    delete runs[runId]
+  }
+  saveRuns(runs)
 }
 
 // 模拟暂停和恢复。任务不存在时，沿用 getRun 的 404 错误。

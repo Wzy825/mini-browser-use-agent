@@ -151,6 +151,18 @@
   color: var(--muted);
 }
 
+.task-row-actions button:not(:disabled):hover
+{
+  color: #b42318;
+  border-color: #b42318;
+}
+
+.task-delete-error
+{
+  color: #b42318;
+  overflow-wrap: anywhere;
+}
+
 .task-empty
 {
   padding: 80px 20px;

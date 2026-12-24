@@ -1,4 +1,4 @@
-import http from './http'
+import http from './http.js'
 
 //创建、详情、任务操作
 
@@ -23,6 +23,11 @@ export async function getRun(runId) {
 
     return response.data
 }
+// 删除任务，后端成功返回 204，无响应体。
+export async function deleteRun(runId) {
+    await http.delete(`/runs/${encodeURIComponent(runId)}`)
+}
+
 //获取全部任务列表
 export async function listRuns() {
     const response = await http.get('/runs')

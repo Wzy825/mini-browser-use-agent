@@ -1,5 +1,6 @@
 import http from './http'
 import { runsApi } from './runsApi'
+import { browserCreateBody, browserStopResult } from './browserSessionRequests'
 
 // Axios 已设置 /api 前缀。浏览器模块保留完整的 /api/v1/sessions 路径。
 const path = '/v1/sessions'
@@ -9,6 +10,7 @@ function failure(error) {
   const body = error.response?.data
   return {
     status: error.response?.status,
+    code: body?.error?.code ?? body?.code,
     message: body?.error?.message || body?.message || error.message || '会话请求失败',
   }
 }
@@ -17,14 +19,9 @@ function failure(error) {
 const sessions = runsApi.injectEndpoints({
   endpoints: builder => ({
     createBrowser: builder.mutation({
-      async queryFn({ requestId, url }) {
+      async queryFn(request) {
         try {
-          const { data } = await http.post(path, {
-            client_request_id: requestId,
-            project_id: 'local',
-            start_url: url,
-            timeout_minutes: 10,
-          }, { timeout: 45000 })
+          const { data } = await http.post(path, browserCreateBody(request), { timeout: 45000 })
           if (!data?.session_id) throw new Error('创建响应缺少会话编号')
           return { data: data.session_id }
         } catch (error) {
@@ -63,8 +60,7 @@ const sessions = runsApi.injectEndpoints({
       async queryFn(id) {
         try {
           const { data } = await http.patch(sessionPath(id), { action: 'stop' })
-          if (data?.status !== 'stopped') throw new Error('未确认会话已停止')
-          return { data: id }
+          return { data: browserStopResult(id, data) }
         } catch (error) {
           return { error: failure(error) }
         }

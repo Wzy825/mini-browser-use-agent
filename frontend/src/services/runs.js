@@ -34,6 +34,14 @@ export function submitRunAction(runId, action) {
     return runsApi.submitRunAction(runId, action)
 }
 
+// 删除任务时沿用当前数据源，不混用真实和模拟任务。
+export function deleteRun(runId) {
+    if (useMock) {
+        return runsMock.deleteRun(runId)
+    }
+    return runsApi.deleteRun(runId)
+}
+
 //获取任务列表，根据环境变量选择数据来源
 export async function fetchRuns() {
     if (useMock) {

@@ -1,5 +1,5 @@
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react'
-import { createRun, getRun, submitRunAction, fetchRuns } from '../services/runs'
+import { createRun, getRun, submitRunAction, fetchRuns, deleteRun } from '../services/runs'
 
 // 兼容后端返回的错误字符串和 Mock 返回的错误对象。
 function requestError(error) {
@@ -12,7 +12,7 @@ function requestError(error) {
 
 export const runsApi = createApi({
     reducerPath: 'runsApi',
-    tagTypes:['RunList'],
+    tagTypes:['RunList', 'Run'],
 
     // 继续使用已有的 Axios 和 services
     baseQuery: fakeBaseQuery(),
@@ -54,6 +54,35 @@ export const runsApi = createApi({
             }
         }),
 
+        // 删除成功时响应为空，使用 null 表示 mutation 正常完成。
+        deleteRun: builder.mutation({
+            async queryFn(runId) {
+                try {
+                    await deleteRun(runId)
+                    return { data: null }
+                } catch (error) {
+                    return { error: requestError(error) }
+                }
+            },
+            async onQueryStarted(runId, { dispatch, queryFulfilled }) {
+                try {
+                    await queryFulfilled
+                    // 确认删除成功后立即移除缓存里的记录，不必等下一次轮询。
+                    dispatch(runsApi.util.updateQueryData('getRuns', undefined, draft => {
+                        const index = draft.items.findIndex(run => run.runId === runId)
+                        if (index !== -1) {
+                            draft.items.splice(index, 1)
+                            draft.total = draft.items.length
+                        }
+                    }))
+                } catch {
+                    // 删除失败保留原列表，错误交由页面处理。
+                }
+            },
+            invalidatesTags: (result, error, runId) =>
+                error && error.status !== 404 ? [] : ['RunList', { type: 'Run', id: runId }],
+        }),
+
         // 查询任务详情
         getRun: builder.query({
 
@@ -68,7 +97,8 @@ export const runsApi = createApi({
                 } catch (error) {
                     return { error: requestError(error) }
                 }
-            }
+            },
+            providesTags: (result, error, runId) => [{ type: 'Run', id: runId }],
         }),
 
         // 查询全部任务
@@ -91,5 +121,6 @@ export const {
     useGetRunQuery,
     useGetRunsQuery,
     useCreateRunMutation,
-    useSubmitRunActionMutation
+    useSubmitRunActionMutation,
+    useDeleteRunMutation
 } = runsApi
