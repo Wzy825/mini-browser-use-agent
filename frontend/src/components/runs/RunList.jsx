@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, RefreshCw, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
-import { runsApi, useGetRunsQuery } from '../../api/runsApi'
+import { Modal, message } from 'antd'
+import { runsApi, useGetRunsQuery, useDeleteRunMutation } from '../../api/runsApi'
 import { POLLING_STATUSES, RUN_STATUS_LABELS } from '../../constants/runStatus'
 import RunStatusBadge from '../RunStatusBadge'
 import './RunList.css'
@@ -9,6 +10,10 @@ import './RunList.css'
 export default function RunList({ onCreate }) {
   const [filter, setFilter] = useState('all')
   const [requestedPage, setCurrentPage] = useState(1)
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleteError, setDeleteError] = useState('')
+  const [deleteRun, { isLoading: isDeleting }] = useDeleteRunMutation()
+  const [notice, noticeHolder] = message.useMessage()
   const pageSize = 10
   // 从完整列表判断是否刷新，切换筛选或页码不会漏掉进行中的任务。
   const { shouldPoll } = runsApi.endpoints.getRuns.useQueryState(undefined, {
@@ -47,8 +52,48 @@ export default function RunList({ onCreate }) {
     startIndex + pageSize
   )
 
+  async function handleDelete() {
+    if (!deleteTarget || isDeleting) return
+    setDeleteError('')
+    try {
+      await deleteRun(deleteTarget.runId).unwrap()
+      setDeleteTarget(null)
+      notice.success('任务已删除')
+    } catch (error) {
+      if (error.status === 404) {
+        setDeleteTarget(null)
+        notice.warning('任务不存在，请确认列表中的最新状态')
+      } else {
+        setDeleteError(error.message || '删除失败，请稍后重试')
+      }
+    }
+  }
+
   return (
     <section className="task-list-section" aria-labelledby="tasks-heading">
+      {noticeHolder}
+      <Modal
+        title="删除任务"
+        open={Boolean(deleteTarget)}
+        okText="删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ disabled: isDeleting }}
+        confirmLoading={isDeleting}
+        closable={!isDeleting}
+        maskClosable={false}
+        keyboard={!isDeleting}
+        onOk={handleDelete}
+        onCancel={() => {
+          if (!isDeleting) setDeleteTarget(null)
+        }}
+      >
+        <p>确定删除「{deleteTarget?.title || deleteTarget?.goal || deleteTarget?.runId}」？删除后将无法查看该任务记录。</p>
+        {deleteTarget && POLLING_STATUSES.includes((runs.find(run => run.runId === deleteTarget.runId) ?? deleteTarget).status) && (
+          <p>任务尚未结束，删除将同时请求取消执行。</p>
+        )}
+        {deleteError && <p className="task-delete-error" role="alert">{deleteError}</p>}
+      </Modal>
       <div className="page-heading">
         <h1 id="tasks-heading">任务</h1>
         <div className="heading-actions">
@@ -124,11 +169,18 @@ export default function RunList({ onCreate }) {
                 <td>
                   <div className="task-row-actions">
                     <Link className="table-link" to={`/runs/${encodeURIComponent(run.runId)}`}>查看</Link>
-                    <span title="删除功能暂未开放">
-                      <button type="button" disabled aria-label="删除任务（暂未开放）">
-                        <Trash2 size={16} aria-hidden="true" />
-                      </button>
-                    </span>
+                    <button
+                      type="button"
+                      title="删除任务"
+                      aria-label={`删除任务 ${run.title || run.goal || run.runId}`}
+                      disabled={isDeleting}
+                      onClick={() => {
+                        setDeleteError('')
+                        setDeleteTarget(run)
+                      }}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
                   </div>
                 </td>
               </tr>
