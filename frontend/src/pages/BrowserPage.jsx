@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Form, Input, Modal, Popconfirm, Table } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Table, message } from 'antd'
 import { Globe, Plus, RefreshCw, Search } from 'lucide-react'
-import BrowserPreview from '../components/BrowserPreview'
+import StandaloneBrowserPreview from '../components/StandaloneBrowserPreview'
+import { listProfiles } from '../api/profiles'
+import { getBrowserRequest } from '../api/browserSessionRequests'
 import {
   useCreateBrowserMutation, useGetBrowsersQuery, useStopBrowserMutation,
 } from '../api/browserSessions'
 import './BrowserPage.css'
 
+const useMock = import.meta.env.VITE_USE_MOCK === 'true'
 const storageKey = 'mini-browser-use-agent:browser-sessions'
 const labels = {
   starting: '启动中', running: '运行中', stopped: '已停止',
@@ -47,6 +50,33 @@ export default function BrowserPage() {
   const [form] = Form.useForm()
   const [create, creation] = useCreateBrowserMutation()
   const [stop, stopping] = useStopBrowserMutation()
+  const [notice, noticeHolder] = message.useMessage()
+  const [profileOptions, setProfileOptions] = useState([])
+  const [profilesLoading, setProfilesLoading] = useState(false)
+  const [profilesError, setProfilesError] = useState('')
+  const [profileRefresh, setProfileRefresh] = useState(0)
+
+  // 每次打开弹窗读取真实 Profile，失败也可继续创建不带 Profile 的浏览器。
+  useEffect(() => {
+    if (useMock || !creating) return
+    const controller = new AbortController()
+    listProfiles(controller.signal).then(items => {
+      if (!controller.signal.aborted) setProfileOptions(items)
+    }).catch(error => {
+      if (!controller.signal.aborted) setProfilesError(error.response?.data?.error?.message || error.message)
+    }).finally(() => {
+      if (!controller.signal.aborted) setProfilesLoading(false)
+    })
+    return () => controller.abort()
+  }, [creating, profileRefresh])
+
+  function refreshProfiles() {
+    if (useMock) return
+    setProfileOptions([])
+    setProfilesError('')
+    setProfilesLoading(true)
+    setProfileRefresh(value => value + 1)
+  }
 
   // 标签页只保存本次创建的会话记录，不保存临时 WebSocket 地址。
   useEffect(() => {
@@ -81,18 +111,24 @@ export default function BrowserPage() {
   const active = visible.find(row => row.sessionId === selected) || visible[0]
   const preview = rows.find(row => row.sessionId === previewId)
 
-  // 同一地址请求超时后重试时复用幂等键，防止后端重复打开 Chrome。
+  // 网址与 Profile 都相同才复用幂等键，避免请求超时后重复创建 Chrome。
   const [request, setRequest] = useState(null)
   async function handleCreate(values) {
     if (creation.isLoading) return
     const url = values.url.trim()
-    const requestId = request?.url === url ? request.requestId : crypto.randomUUID()
-    setRequest({ url, requestId })
-    const { data: sessionId } = await create({ url, requestId })
+    const profileId = useMock ? '' : values.profileId || ''
+    const selectedProfile = profileOptions.find(item => item.id === profileId)
+    if (profileId && !selectedProfile) {
+      notice.error('所选 Profile 已不可用，请刷新列表')
+      return
+    }
+    const nextRequest = getBrowserRequest(request, url, profileId)
+    setRequest(nextRequest)
+    const { data: sessionId } = await create(nextRequest)
     if (!sessionId) return
     const name = values.name?.trim() || new URL(url).hostname
     setRecords(previous => [
-      { sessionId, name, url }, ...previous.filter(item => item.sessionId !== sessionId),
+      { sessionId, name, url, profileId, profileName: selectedProfile?.name }, ...previous.filter(item => item.sessionId !== sessionId),
     ])
     setSelected(sessionId)
     setSearch('')
@@ -102,11 +138,18 @@ export default function BrowserPage() {
   }
 
   async function handleStop(row) {
-    const { data: id } = await stop(row.sessionId)
-    if (!id) return
-    setRecords(previous => previous.map(item => item.sessionId === id
-      ? { ...item, readyAt: row.readyAt, closedAt: Date.now() } : item))
-    setPreviewId(null)
+    const { data: result } = await stop(row.sessionId)
+    if (!result) return
+    setRecords(previous => previous.map(item => item.sessionId === result.sessionId
+      ? { ...item, readyAt: row.readyAt, closedAt: Date.parse(result.closedAt) || Date.now(), profileSaved: result.profileSaved } : item))
+    if (previewId === row.sessionId) setPreviewId(null)
+    if (row.profileId) {
+      if (result.profileSaved === true) notice.success('浏览器已停止，Profile 数据已保存')
+      else if (result.profileSaved === false) notice.warning('浏览器已停止，但 Profile 数据未保存')
+      else notice.warning('浏览器已停止，但未确认 Profile 数据是否保存')
+      // Profile 页面进入时也会重新查询元数据。
+      if (creating) refreshProfiles()
+    }
   }
 
   const columns = [
@@ -144,6 +187,7 @@ export default function BrowserPage() {
 
   return (
     <main className="browser-manager">
+      {noticeHolder}
       <section className="session-list">
         <header>
           <h1>浏览器</h1>
@@ -153,6 +197,7 @@ export default function BrowserPage() {
             creation.reset()
             setRequest(null)
             form.resetFields()
+            refreshProfiles()
             setCreating(true)
           }}>创建浏览器</Button>
         </header>
@@ -187,10 +232,14 @@ export default function BrowserPage() {
           <dl>
             <dt>运行状态</dt><dd><Status status={active.status} /></dd>
             <dt>会话 ID</dt><dd>{active.sessionId}</dd>
+            {active.profileId && <><dt>Profile</dt><dd>{active.profileName || active.profileId}</dd></>}
             <dt>运行时长</dt><dd>{duration(active.readyAt, active.closedAt)}</dd>
           </dl>
           <h4>{active.currentUrl ? '当前 URL' : '起始 URL'}</h4>
           <p>{active.currentUrl || active.url}</p>
+          {active.profileId && active.closedAt && <Alert showIcon
+            type={active.profileSaved === true ? 'success' : 'warning'}
+            title={active.profileSaved === true ? 'Profile 数据已保存' : active.profileSaved === false ? 'Profile 数据未保存' : '未确认 Profile 数据是否保存'} />}
           {active.reason && <p role="alert">{active.reason}</p>}
           {active.status === 'running' && !active.previewUrl && <p>等待预览地址</p>}
         </>}
@@ -209,6 +258,16 @@ export default function BrowserPage() {
           ]}>
             <Input placeholder="https://example.com" />
           </Form.Item>
+          {!useMock && <Form.Item name="profileId" label="Profile（可选）"
+            extra="使用已有浏览器数据；网站登录是否仍有效，需要进入网页确认。">
+            <Select allowClear showSearch optionFilterProp="label"
+              loading={profilesLoading} disabled={profilesLoading || Boolean(profilesError)}
+              placeholder="不选择则使用临时浏览器"
+              notFoundContent={profilesLoading ? '加载中' : '暂无 Profile'}
+              options={profileOptions.map(profile => ({ value: profile.id, label: profile.name }))} />
+          </Form.Item>}
+          {profilesError && <Alert showIcon type="warning" title={profilesError}
+            action={<Button size="small" onClick={() => { form.setFieldValue('profileId', undefined); refreshProfiles() }}>重试</Button>} />}
         </Form>
         {creation.error && <Alert type="error" title={creation.error.message} />}
       </Modal>
@@ -217,9 +276,7 @@ export default function BrowserPage() {
         footer={null} onCancel={() => setPreviewId(null)}>
         {preview && (['expired', 'stopped', 'unavailable'].includes(preview.status)
           ? <p role="status">{preview.reason || labels[preview.status]}</p>
-          : <BrowserPreview address={preview.url}
-              session={{ ...preview, status: preview.status === 'running' ? 'ready' : preview.status }}
-              error={preview.reason ? { message: preview.reason } : null} />)}
+          : <StandaloneBrowserPreview key={preview.sessionId} session={preview} />)}
       </Modal>
     </main>
   )
