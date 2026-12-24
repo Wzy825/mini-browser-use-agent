@@ -273,7 +273,7 @@ export default function BrowserPage() {
       </Modal>
 
       <Modal open={Boolean(preview)} title={preview?.name} width="min(1100px, 94vw)"
-        footer={null} onCancel={() => setPreviewId(null)}>
+        footer={null} destroyOnHidden onCancel={() => setPreviewId(null)}>
         {preview && (['expired', 'stopped', 'unavailable'].includes(preview.status)
           ? <p role="status">{preview.reason || labels[preview.status]}</p>
           : <StandaloneBrowserPreview key={preview.sessionId} session={preview} />)}
