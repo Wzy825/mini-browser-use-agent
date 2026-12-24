@@ -92,3 +92,18 @@ func (h *RunHandler) ListRuns(c *gin.Context) {
 
 	c.JSON(http.StatusOK, resq)
 }
+
+func (h *RunHandler) DeleteRun(c *gin.Context) {
+	err := h.service.DeleteRun(c.Request.Context(), c.Param("runId"))
+
+	if errors.Is(err, ErrRunNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}

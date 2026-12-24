@@ -1,4 +1,6 @@
 
+import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 import uuid
@@ -8,6 +10,10 @@ from aio_pika import DeliveryMode, ExchangeType, Message
 from pydantic import ValidationError
 
 from app.config import (
+    RABBITMQ_CANCEL_QUEUE,
+    RABBITMQ_CANCEL_ROUTING_KEY,
+    RABBITMQ_EXECUTE_RETRY_QUEUE,
+    RABBITMQ_EXECUTE_RETRY_ROUTING_KEY,
     RABBITMQ_URL,
     RABBITMQ_EXCHANGE,
     RABBITMQ_EXECUTE_QUEUE,
@@ -27,7 +33,11 @@ from app.repositories.agent_execution_repository import (
 
 
 logger = logging.getLogger(__name__)
+LEASE_SECONDS = 120
+HEARTBEAT_SECONDS = 20
 
+class LeaseLostError(RuntimeError):
+    pass
 
 class RabbitMQWorker:
 
@@ -60,6 +70,20 @@ class RabbitMQWorker:
                 durable=True,
             )
 
+            retry_queue = await channel.declare_queue(
+                RABBITMQ_EXECUTE_RETRY_QUEUE,
+                durable=True,
+                arguments={
+                    "x-message-ttl": 5000,
+                    "x-dead-letter-exchange": RABBITMQ_EXCHANGE,
+                    "x-dead-letter-routing-key": RABBITMQ_EXECUTE_ROUTING_KEY,
+                },
+            )
+            await retry_queue.bind(
+                exchange,
+                routing_key=RABBITMQ_EXECUTE_RETRY_ROUTING_KEY,
+            )
+
             # 声明结果队列
             await channel.declare_queue(
                 RABBITMQ_RESULT_QUEUE,
@@ -72,12 +96,65 @@ class RabbitMQWorker:
                 routing_key=RABBITMQ_EXECUTE_ROUTING_KEY,
             )
 
+            cancel_channel = await connection.channel()
+            await cancel_channel.set_qos(prefetch_count=1)
+
+            cancel_exchange = await cancel_channel.declare_exchange(
+                RABBITMQ_EXCHANGE,
+                ExchangeType.DIRECT,
+                durable=True,
+            )
+            cancel_queue = await cancel_channel.declare_queue(
+                RABBITMQ_CANCEL_QUEUE,
+                durable=True,
+            )
+            await cancel_queue.bind(
+                cancel_exchange,
+                routing_key=RABBITMQ_CANCEL_ROUTING_KEY,
+            )
+
             logger.info("Python Agent Worker started")
 
-            # 持续消费 Go 发来的请求
-            async with execute_queue.iterator() as queue_iterator:
-                async for message in queue_iterator:
-                    await self._handle_message(exchange, message)
+            consumer_tasks = (
+                asyncio.create_task(self._consume_execute(exchange, execute_queue)),
+                asyncio.create_task(self._consume_cancel(cancel_queue)),
+            )
+            try:
+                await asyncio.gather(*consumer_tasks)
+            finally:
+                for task in consumer_tasks:
+                    task.cancel()
+                await asyncio.gather(*consumer_tasks, return_exceptions=True)
+
+    async def _consume_execute(self, exchange, execute_queue):
+        async with execute_queue.iterator() as iterator:
+            async for message in iterator:
+                await self._handle_message(exchange, message)
+
+    async def _consume_cancel(self, cancel_queue):
+        async with cancel_queue.iterator() as iterator:
+            async for message in iterator:
+                await self._handle_cancel_message(message)
+
+    async def _handle_cancel_message(self, message):
+        try:
+            payload = json.loads(message.body)
+            run_id = payload["run_id"]
+            if not isinstance(run_id, str) or not run_id.strip():
+                raise ValueError("run_id is required")
+        except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+            logger.exception("Invalid agent.cancel message")
+            await message.reject(requeue=False)
+            return
+
+        try:
+            await asyncio.to_thread(self._execution_repository.cancel_run, run_id)
+        except Exception:
+            logger.exception("Failed to cancel agent execution: run_id=%s", run_id)
+            raise
+
+        await message.ack()
+        logger.info("Cancelled agent execution: run_id=%s", run_id)
 
     async def _publish_result(self, exchange, payload: str):
         """
@@ -114,12 +191,25 @@ class RabbitMQWorker:
             request.run_id,
         )
 
+        owner_token = uuid.uuid4().hex
+        interrupted_payload = AgentExecuteResult(
+            message_id=f"msg_{uuid.uuid4().hex}",
+            run_id=request.run_id,
+            status=ExecuteStatus.FAILED,
+            result="",
+            error="Agent execution interrupted after lease expired",
+            timestamp=datetime.now(timezone.utc),
+        ).model_dump_json()
+
         # 2. 查询或领取任务
         try:
             execution_status, execution = (
                 self._execution_repository.claim_or_get(
                     message_id=request.message_id,
                     run_id=request.run_id,
+                    owner_token=owner_token,
+                    interrupted_payload=interrupted_payload,
+                    lease_seconds=LEASE_SECONDS,
                 )
             )
         except Exception:
@@ -129,6 +219,11 @@ class RabbitMQWorker:
             )
             await message.nack(requeue=True)
             raise
+
+        if execution_status == "cancelled":
+            logger.info("ACKed cancelled request: run_id=%s", request.run_id)
+            await message.ack()
+            return
 
         # 3. 已经完成：直接重新发布之前保存的结果
         if execution_status == "finished":
@@ -162,14 +257,12 @@ class RabbitMQWorker:
 
         # 4. 已经有 Worker 在执行：不能重复启动 AgentLoop
         if execution_status == "processing":
-            logger.warning(
-                "Execution is already processing, requeue request: "
-                "message_id=%s, run_id=%s",
-                request.message_id,
-                request.run_id,
-            )
-
-            await message.nack(requeue=True)
+            try:
+                await self._defer_request(exchange, message)
+            except Exception:
+                logger.exception("Failed to defer processing request: run_id=%s", request.run_id)
+                await message.nack(requeue=True)
+                raise
             return
 
         # 5. 只有首次领取成功，才允许继续执行
@@ -218,11 +311,7 @@ class RabbitMQWorker:
 
         # 7. 执行 Orchestrator
         try:
-            output = await self._orchestrator.run(
-                run_id=request.run_id,
-                goal=request.goal,
-                start_url=request.start_url,
-            )
+            output = await self._run_with_heartbeat(request, owner_token)
 
             agent_status = output.get("status", "failed")
 
@@ -252,6 +341,14 @@ class RabbitMQWorker:
                 error = str(
                     output.get("reason", agent_status)
                 )
+        except LeaseLostError:
+            logger.warning("Stopped agent after losing lease: run_id=%s", request.run_id)
+            if await asyncio.to_thread(self._execution_repository.is_cancelled, request.run_id):
+                await message.ack()
+            else:
+                await message.nack(requeue=True)
+            return
+
 
         except Exception as exc:
             logger.exception(
@@ -282,6 +379,7 @@ class RabbitMQWorker:
                 message_id=request.message_id,
                 run_id=request.run_id,
                 result_payload=result_payload,
+                owner_token=owner_token
             )
 
             logger.info(
@@ -291,6 +389,10 @@ class RabbitMQWorker:
             )
 
         except Exception:
+            if await asyncio.to_thread(self._execution_repository.is_cancelled, request.run_id):
+                logger.info("Discarded final result for cancelled run: run_id=%s", request.run_id)
+                await message.ack()
+                return
             logger.exception(
                 "Failed to persist final result: run_id=%s",
                 request.run_id,
@@ -330,3 +432,62 @@ class RabbitMQWorker:
             request.message_id,
             request.run_id,
         )
+
+    async def _heartbeat(self, message_id: str, run_id: str, owner_token: str):
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            renewed = await asyncio.to_thread(
+                self._execution_repository.renew_lease,
+                message_id,
+                run_id,
+                owner_token,
+                LEASE_SECONDS,
+            )
+            if not renewed:
+                raise LeaseLostError(f"Execution lease lost: {message_id}")
+
+    async def _run_with_heartbeat(self, request, owner_token):
+        agent_task = asyncio.create_task(
+            self._orchestrator.run(
+                run_id=request.run_id,
+                goal=request.goal,
+                start_url=request.start_url,
+            )
+        )
+
+        heartbeat_task = asyncio.create_task(
+            self._heartbeat(request.message_id, request.run_id, owner_token)
+        )
+
+        try:
+            done, _ = await asyncio.wait(
+                {agent_task, heartbeat_task},
+                return_when=asyncio.FIRST_COMPLETED
+            )
+
+            if heartbeat_task in done:
+                agent_task.cancel()
+                await asyncio.gather(agent_task, return_exceptions=True)
+                await heartbeat_task
+                raise LeaseLostError("Heartbeat stopped unexpectedly")
+
+            return await agent_task
+        finally:
+            for task in (agent_task, heartbeat_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                agent_task, heartbeat_task, return_exceptions=True
+            )
+
+    async def _defer_request(self, exchange, message):
+        await exchange.publish(
+            Message(
+                body=message.body,
+                content_type=message.content_type or "application/json",
+                delivery_mode=DeliveryMode.PERSISTENT,
+            ),
+            routing_key=RABBITMQ_EXECUTE_RETRY_ROUTING_KEY,
+            mandatory=True,
+        )
+        await message.ack()

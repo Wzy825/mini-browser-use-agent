@@ -89,6 +89,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 		r.POST("/runs", d.Runs.CreateRun)
 		r.GET("/runs", d.Runs.ListRuns)
 		r.GET("/runs/:runId", d.Runs.GetRun)
+		r.DELETE("/runs/:runId",d.Runs.DeleteRun)
 	} else {
 		r.POST("/runs", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
@@ -97,6 +98,9 @@ func NewRouter(deps ...Deps) *gin.Engine {
 			notImplemented(c, "Agent Run")
 		})
 		r.GET("/runs/:runId", func(c *gin.Context) {
+			notImplemented(c, "Agent Run")
+		})
+		r.DELETE("/runs/:runId",func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
 		})
 	}

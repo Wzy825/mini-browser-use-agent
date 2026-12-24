@@ -57,7 +57,8 @@ func createTable(ctx context.Context, db *sql.DB) error {
 		result TEXT,
 		error  TEXT,
 		created_at TEXT NOT NULL,
-		updated_at TEXT NOT NULL
+		updated_at TEXT NOT NULL,
+		deleted_at TEXT
 	);
 
 	CREATE TABLE IF NOT EXISTS run_steps (
@@ -127,5 +128,22 @@ func createTable(ctx context.Context, db *sql.DB) error {
 	`
 
 	_, err := db.ExecContext(ctx, schema)
+	if err != nil {
+		return err
+	}
+
+	var exists int
+	err = db.QueryRowContext(ctx,
+		"SELECT 1 FROM pragma_table_info('runs') WHERE name = 'deleted_at'",
+	).Scan(&exists)
+
+	if err == nil {
+		return nil
+	}
+	if err != sql.ErrNoRows {
+		return fmt.Errorf("chech deleted_at column: %w", err)
+	}
+
+	_, err = db.ExecContext(ctx, "ALTER TABLE runs ADD COLUMN deleted_at TEXT")
 	return err
 }
