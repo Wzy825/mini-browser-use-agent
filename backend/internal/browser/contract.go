@@ -83,6 +83,7 @@ const (
 	ErrSessionNotReady = "session_not_ready"
 	ErrCDPDisconnected = "cdp_disconnected"
 	ErrBackpressure    = "backpressure"
+	ErrLeaseHeld       = "lease_held"
 )
 
 // 任务层与网关层
@@ -103,6 +104,7 @@ var allErrorCodes = []string{
 	ErrTabNotFound, ErrTabClosed, ErrTabLimitExceeded,
 	ErrProfileNotFound, ErrProfileInUse, ErrProfileAmbiguous, ErrProfileNameInvalid,
 	ErrRecordingUnavailable,
+	ErrSessionNotFound, ErrSessionNotReady, ErrCDPDisconnected, ErrBackpressure, ErrLeaseHeld,
 }
 var retryable = map[string]bool{
 	ErrStaleElement:     true,
@@ -132,6 +134,7 @@ var retryable = map[string]bool{
 	ErrProfileAmbiguous:     false, // 必须人工传 id
 	ErrProfileNameInvalid:   false,
 	ErrRecordingUnavailable: false,
+	ErrLeaseHeld:            true,
 }
 var MissingCodeHook = func(code string) {
 	log.Printf("ERROR: error code %q missing from retryable table", code)

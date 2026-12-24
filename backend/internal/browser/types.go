@@ -100,7 +100,8 @@ type SessionStatus struct {
 	TimeoutAt    string       `json:"timeout_at"`
 	CDPURL       string       `json:"cdp_url,omitempty"` // 给自动化程序，前端不读
 	PreviewURL   string       `json:"preview_url,omitempty"`
-	Page         *PageRef     `json:"page"` // running 前为 null，必须与首帧 attached 逐字一致
+	Holder       string       `json:"holder,omitempty"` // agent / human:<userId>
+	Page         *PageRef     `json:"page"`
 	Viewport     Viewport     `json:"viewport"`
 	StatusReason *ActionError `json:"status_reason,omitempty"` // failed 时必填
 	ProfileSaved bool         `json:"profile_saved,omitempty"`

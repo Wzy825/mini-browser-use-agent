@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -96,13 +97,25 @@ func main() {
 	// 8. 初始化 Browser Session Manager
 	mgr := browser.NewManager(browser.SessionIdleTTL)
 	mgr.Start(signalCtx)
-
+	profileStore, err := browser.NewFileProfileStore(filepath.Dir(dbPath), mgr.ProfileInUse)
+	if err != nil {
+		log.Fatalf("init profile store: %v", err)
+	}
+	mgr.SetProfileMark(profileStore)
 	// 9. 创建 Router，同时注入 Browser 和 Agent 依赖
 	router := server.NewRouter(server.Deps{
 		CaptureFailures: os.Getenv("MBA_CAPTURE_FAILURES") == "1",
 		History:         repo,
 		Sessions:        mgr,
 		Runs:            runHandler,
+		Profiles:        profileStore,
+		RenameProfile: func(projectID, profileID, name string) (browser.RenameProfileResp, error) {
+			return browser.RenameProfile(profileStore, projectID, profileID,
+				browser.RenameProfileReq{Name: name}, time.Now())
+		},
+		DeleteProfile: func(projectID, profileID string) (browser.DeleteProfileResp, error) {
+			return browser.DeleteProfile(profileStore, projectID, profileID, time.Now())
+		},
 	})
 
 	// 10. 创建 HTTP Server

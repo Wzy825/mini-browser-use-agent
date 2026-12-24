@@ -8,11 +8,16 @@ import (
 )
 
 // Act 执行动作。当前支持 open / click / type。
+// Act 执行动作。当前支持 open / click / type。
 func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 	if s.State() != SessionRunning {
 		return ActResp{}, NewCodeError(ErrSessionNotReady, "会话不在运行中: "+s.State())
 	}
-
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	if holder := s.Holder(); strings.HasPrefix(holder, HolderHumanPrefix) {
+		return ActResp{}, NewCodeError(ErrLeaseHeld, "人工接管中，Agent 暂不能执行动作: "+holder)
+	}
 	resp := ActResp{
 		RunID:     req.RunID,
 		SessionID: s.ID,
@@ -28,7 +33,7 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 		return s.actType(ctx, resp, req.Action)
 	default:
 		return ActResp{}, NewCodeError(ErrInvalidInput,
-			"当前只支持 open / click / type，收到: "+req.Action.Type)
+			"当前只支持 open / click / type,收到: "+req.Action.Type)
 	}
 }
 

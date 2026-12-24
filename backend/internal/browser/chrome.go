@@ -27,6 +27,7 @@ type Chrome struct {
 	Dir    string
 	Port   string
 	WSPath string // /devtools/browser/<uuid>
+	exited chan struct{}
 }
 
 // WSURL 拼出 CDP 地址：纸条第一行是端口，第二行是路径。
@@ -63,6 +64,12 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 		}
 		dir = d
 	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+
+	// 上一次会话可能留下 DevToolsActivePort（旧端口已关闭），不删会连到旧端口
+	_ = os.Remove(filepath.Join(dir, "DevToolsActivePort"))
 
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -96,18 +103,46 @@ func LaunchChrome(ctx context.Context, opts ChromeOptions) (*Chrome, error) {
 		_, _ = cmd.Process.Wait()
 		return nil, err
 	}
-	return &Chrome{cmd: cmd, Dir: dir, Port: port, WSPath: wsPath}, nil
+
+	ch := &Chrome{cmd: cmd, Dir: dir, Port: port, WSPath: wsPath, exited: make(chan struct{})}
+	go func() {
+		_ = cmd.Wait()
+		close(ch.exited)
+	}()
+	return ch, nil
 }
 
-// Close 现在直接 kill。
-// L2 会改成"先 Browser.close → 等进程退出 → 超时才 kill"，否则 cookie 不落盘，
-// W3 的 Profile 复用率会归零。
+// WaitExit 等进程自己退出（Browser.close 之后）；超时返回 false。
+func (c *Chrome) WaitExit(d time.Duration) bool {
+	if c == nil || c.exited == nil {
+		return true
+	}
+	select {
+	case <-c.exited:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// Close 关进程：已退出直接返回；否则先 kill 再等退出。
 func (c *Chrome) Close() error {
-	if c.cmd == nil || c.cmd.Process == nil {
+	if c == nil || c.cmd == nil || c.cmd.Process == nil {
 		return nil
 	}
+	if c.exited != nil {
+		select {
+		case <-c.exited:
+			return nil
+		default:
+		}
+	}
 	_ = c.cmd.Process.Kill()
-	_, _ = c.cmd.Process.Wait() // 不 Wait 会留僵尸进程
+	if c.exited != nil {
+		<-c.exited
+	} else {
+		_, _ = c.cmd.Process.Wait()
+	}
 	return nil
 }
 

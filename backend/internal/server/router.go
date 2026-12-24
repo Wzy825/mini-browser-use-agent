@@ -38,6 +38,8 @@ type Deps struct {
 
 	// 会话管理（L2）。nil 时 /sessions 相关路由返回 501。
 	Sessions *browser.Manager
+	// Profile 存储
+	Profiles *browser.FileProfileStore
 }
 
 // newRouter 只注册正式服务和只读演示共用的查询接口。
@@ -122,6 +124,10 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	steps.POST("/observe", d.handleObserve)
 	steps.POST("/act", d.handleAct)
 	r.GET("/api/v1/sessions/:id/live", d.handleLive)
+	r.GET("/api/v1/profiles", d.handleListProfiles)
+	r.POST("/api/v1/profiles", d.handleCreateProfile)
+	r.GET("/api/v1/profiles/:id", d.handleGetProfile)
+	r.POST("/api/v1/profiles/:id/restore", d.handleRestoreProfile)
 	r.NoRoute(func(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{
 			"code":      "ROUTE_NOT_FOUND",

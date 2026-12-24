@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
+	"sort"
 	"sync"
 	"time"
 
@@ -43,11 +45,21 @@ type Session struct {
 	liveMu    sync.Mutex
 	liveSubs  map[chan LiveFrame]struct{}
 	lastFrame *LiveFrame
-
+	// 人工接管：控制权租约 + 输入串行 + 每个 ws 连接的按键/鼠标状态
+	inputMu        sync.Mutex
+	lease          Lease
+	pressedKeys    map[string]map[string]bool // connID → keyID → 按下
+	pressedButtons map[string]map[string]bool // connID → button → 按下
+	lastPos        map[string][2]float64      // connID → 最后鼠标位置（CSS px）
 	// 导航归因（Network 事件写入，受 mu 保护）
 	netStatus     int
 	netErrText    string
 	mainRequestID string // 当前导航的主文档 requestId：子帧请求一律忽略
+	// Profile
+	profileID    string
+	profileSaved bool
+	userDataDir  string
+	visitedSites map[string]bool
 }
 
 type SessionOptions struct {
@@ -55,6 +67,7 @@ type SessionOptions struct {
 	StartURL    string
 	Headful     bool
 	UserDataDir string
+	ProfileID   string
 }
 
 // NewSession 建会话：起浏览器 → 连 CDP → 拿首屏 → 定视口。
@@ -67,7 +80,8 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		lastTouch: time.Now(),
 		Viewport:  opts.Viewport.WithDefaults(),
 	}
-
+	s.profileID = opts.ProfileID
+	s.userDataDir = opts.UserDataDir
 	startCtx, cancel := context.WithTimeout(ctx, SessionStartBudget)
 	defer cancel()
 
@@ -244,8 +258,8 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 
 // Stop 停会话，幂等：调多少次都只真正执行一次。
 //
-// 顺序很关键：先 Browser.close 让浏览器自己落盘（cookie / 历史），
-// 再关连接，最后才 kill。直接 kill 会让 Profiles 复用率归零。
+// 顺序很关键：先 Browser.close 让浏览器自己落盘（cookie / localStorage），
+// 再等进程退出，超时才 kill，最后关 CDP。
 func (s *Session) Stop(reason string) {
 	s.stopOnce.Do(func() {
 		if s.cdp != nil {
@@ -253,16 +267,59 @@ func (s *Session) Stop(reason string) {
 			// Browser.close 的响应通常等不到（进程先退），失败忽略
 			_ = s.cdp.Call(ctx, "", "Browser.close", nil, nil)
 			cancel()
-			s.cdp.Close()
 		}
 		if s.chrome != nil {
-			_ = s.chrome.Close()
+			// 等 Chrome 自己退出（让数据落盘），超时才强杀
+			if !s.chrome.WaitExit(3 * time.Second) {
+				_ = s.chrome.Close()
+			}
+		}
+		if s.cdp != nil {
+			s.cdp.Close()
 		}
 		s.mu.Lock()
 		s.state = SessionStopped
 		s.reason = reason
+		if s.profileID != "" && s.chrome != nil && profileDirHasData(s.userDataDir) {
+			s.profileSaved = true
+		}
 		s.mu.Unlock()
 	})
+}
+func (s *Session) ProfileID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.profileID
+}
+
+func (s *Session) ProfileSaved() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.profileSaved
+}
+
+func (s *Session) noteURL(raw string) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.visitedSites == nil {
+		s.visitedSites = map[string]bool{}
+	}
+	s.visitedSites[u.Hostname()] = true
+	s.mu.Unlock()
+}
+
+func (s *Session) Sites() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.visitedSites))
+	for h := range s.visitedSites {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Touch 每次有效操作调一次，用来续命（空闲超时靠它）。
