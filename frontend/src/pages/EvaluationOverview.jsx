@@ -3,7 +3,7 @@ import { ChevronRight, RefreshCw } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useGetEvaluationOverviewQuery } from '../api/evaluation'
 
-const statuses = { pending: '启动中', running: '运行中', paused: '已暂停', blocked: '执行受阻', succeeded: '执行成功', failed: '执行失败' }
+const statuses = { pending: '启动中', running: '运行中', paused: '已暂停', blocked: '执行受阻', succeeded: '执行成功', failed: '执行失败', canceled: '已停止' }
 const results = { true: '通过', false: '未通过', null: '未评测' }
 const pageSize = 10
 const date = new Intl.DateTimeFormat('zh-CN', {
