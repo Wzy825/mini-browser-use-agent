@@ -11,6 +11,10 @@ type ProfileMark interface {
 	MarkUsed(profileID string, now time.Time, sites []string)
 }
 
+// RunStateFunc 查询 Run 当前状态；waitReason 为 Run.WaitReason（blocked 时可能是 human/approval），
+// found=false 表示库里查不到。
+type RunStateFunc func(ctx context.Context, runID string) (status, waitReason string, found bool)
+
 // Manager 会话注册表。并发安全；负责建、查、停、列表和空闲回收。
 type Manager struct {
 	mu          sync.Mutex
@@ -19,6 +23,7 @@ type Manager struct {
 	inflight    map[string]*inflightReq // 正在创建的同键请求
 	profileUse  map[string]string       // profileID → 占用的会话/创建键
 	profileMark ProfileMark             // 停会话后记 Profile 使用
+	lookupRun   RunStateFunc            // run 状态查询（为空时退回纯空闲回收）
 	closed      bool
 
 	ttl     time.Duration
@@ -51,6 +56,13 @@ func NewManager(ttl time.Duration) *Manager {
 func (m *Manager) SetProfileMark(pm ProfileMark) {
 	m.mu.Lock()
 	m.profileMark = pm
+	m.mu.Unlock()
+}
+
+// SetRunLookup 注入 run 状态查询：绑定了 run 的会话按 run 状态决定是否回收。
+func (m *Manager) SetRunLookup(fn RunStateFunc) {
+	m.mu.Lock()
+	m.lookupRun = fn
 	m.mu.Unlock()
 }
 
@@ -259,30 +271,85 @@ func (m *Manager) gcLoop(ctx context.Context) {
 }
 
 func (m *Manager) sweep() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
 	m.mu.Lock()
-	var dead []*Session
-	for id, s := range m.sessions {
-		if s.State() != SessionRunning {
-			continue
-		}
-		if s.IdleFor() > m.ttl {
-			delete(m.sessions, id)
-			for k, v := range m.byKey {
-				if v == s {
-					delete(m.byKey, k)
-				}
-			}
-			if pid := s.ProfileID(); pid != "" {
-				delete(m.profileUse, pid)
-			}
-			dead = append(dead, s)
-		}
+	lookup := m.lookupRun
+	list := make([]*Session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		list = append(list, s)
 	}
 	m.mu.Unlock()
 
-	// 释放锁之后再 Stop：Stop 里有网络调用和进程等待，不能占着全局锁
-	for _, s := range dead {
-		s.Stop("空闲超时")
+	var toStop []*Session
+	var stopReasons []string
+
+	for _, s := range list {
+		if s.State() != SessionRunning {
+			continue
+		}
+
+		reason := ""
+		switch {
+		case s.MaxLifetime() > 0 && time.Since(s.Created) > s.MaxLifetime():
+			// ① 硬上限 timeout_minutes
+			reason = "超过会话最长存活时间"
+
+		case s.RunID() != "" && lookup != nil:
+			// ② 绑定了 run：按 run 状态决定，不按空闲回收
+			status, wait, found := lookup(ctx, s.RunID())
+			switch {
+			case !found:
+				if s.IdleFor() > m.ttl {
+					reason = "空闲超时"
+				}
+			case status == "pending" || status == "running" || status == "paused":
+				s.Touch() // run 还活着 → 保活
+			case status == "blocked" && wait != "":
+				s.Touch() // 等待人工/审批（活跃等待）→ 保活
+			default:
+				reason = "任务已结束(" + status + ")"
+			}
+		case s.IdleFor() > m.ttl:
+			// ③ 没绑 run（或没注入查询）→ 空闲回收
+			reason = "空闲超时"
+		}
+
+		if reason != "" {
+			toStop = append(toStop, s)
+			stopReasons = append(stopReasons, reason)
+		}
+	}
+
+	if len(toStop) == 0 {
+		return
+	}
+
+	m.mu.Lock()
+	var dead []*Session
+	var reasons []string
+	for i, s := range toStop {
+		cur, ok := m.sessions[s.ID]
+		if !ok || cur != s {
+			continue
+		}
+		delete(m.sessions, s.ID)
+		for k, v := range m.byKey {
+			if v == s {
+				delete(m.byKey, k)
+			}
+		}
+		if pid := s.ProfileID(); pid != "" {
+			delete(m.profileUse, pid)
+		}
+		dead = append(dead, s)
+		reasons = append(reasons, stopReasons[i])
+	}
+	m.mu.Unlock()
+
+	for i, s := range dead {
+		s.Stop(reasons[i])
 		m.markProfileUsed(s)
 	}
 }

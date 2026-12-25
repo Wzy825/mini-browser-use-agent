@@ -127,6 +127,10 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	steps := r.Group("/api/v1/sessions/:id")
 	if d.History != nil {
 		r.Match([]string{http.MethodGet, http.MethodHead}, "/api/runs/:runId/artifacts/screenshots/:step", d.handleScreenshot)
+		for _, kind := range []string{"downloads", "files", "recordings"} {
+			r.Match([]string{http.MethodGet, http.MethodHead},
+				"/api/runs/:runId/artifacts/"+kind+"/:sid/:name", d.handleArtifactFile)
+		}
 		if d.CaptureFailures {
 			steps.Use(exclusiveStep())
 		}

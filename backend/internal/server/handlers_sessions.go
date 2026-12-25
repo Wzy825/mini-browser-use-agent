@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"minibrowser/backend/internal/browser"
+	"minibrowser/backend/internal/evaluation"
 	"minibrowser/backend/internal/runs"
 
 	"github.com/gin-gonic/gin"
@@ -41,10 +43,12 @@ func (d Deps) handleCreateSession(c *gin.Context) {
 			return
 		}
 	}
-
 	opts := browser.SessionOptions{
-		StartURL: req.StartURL,
-		Viewport: req.Viewport,
+		StartURL:       req.StartURL,
+		Viewport:       req.Viewport,
+		ProfileID:      req.ProfileID,
+		TimeoutMinutes: req.TimeoutMinutes,
+		// ...原有字段保留
 	}
 	if req.ProfileID != "" {
 		if d.Profiles == nil {
@@ -98,11 +102,15 @@ func (d Deps) handleGetSession(c *gin.Context) {
 		return
 	}
 
+	lifetime := s.MaxLifetime()
+	if lifetime <= 0 {
+		lifetime = browser.SessionIdleTTL
+	}
 	st := browser.SessionStatus{
 		SessionID: s.ID,
 		Status:    s.State(),
 		Viewport:  s.Viewport,
-		TimeoutAt: s.Created.Add(browser.SessionIdleTTL).UTC().Format(time.RFC3339),
+		TimeoutAt: s.Created.Add(lifetime).UTC().Format(time.RFC3339),
 	}
 	if s.State() == browser.SessionRunning {
 		st.ReadyAt = s.Created.UTC().Format(time.RFC3339)
@@ -130,6 +138,16 @@ func (d Deps) handleStopSession(c *gin.Context) {
 	if err := d.Sessions.Stop(id, "客户端请求"); err != nil {
 		writeCodeError(c, err)
 		return
+	}
+	if d.History != nil && s.RunID() != "" {
+		if rec, ok := s.Recording(); ok {
+			ref := "/api/runs/" + url.PathEscape(s.RunID()) + "/artifacts/recordings/" + s.ID + "/" + url.PathEscape(rec.File)
+			if err := d.History.RegisterRecording(c.Request.Context(), s.RunID(), s.ID, evaluation.Recording{
+				Ref: ref, StartedAt: rec.StartedAt,
+			}); err != nil {
+				log.Printf("register recording %s: %v", s.ID, err)
+			}
+		}
 	}
 	saved := s.ProfileSaved()
 	c.JSON(http.StatusOK, browser.StopSessionResp{
@@ -426,9 +444,13 @@ func (d Deps) bindSessionWithPreview(ctx context.Context, runID string, s *brows
 	if s.State() != browser.SessionRunning {
 		return runs.ErrExecutionResultConflict
 	}
-	return d.History.BindSession(ctx, runID, runs.Session{
+	if err := d.History.BindSession(ctx, runID, runs.Session{
 		SessionID:  s.ID,
 		Status:     "ready",
 		PreviewURL: previewURL,
-	}, step)
+	}, step); err != nil {
+		return err
+	}
+	s.BindRun(runID)
+	return nil
 }
