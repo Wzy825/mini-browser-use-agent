@@ -1,0 +1,32 @@
+/* 任务列表与创建面板布局 */
+.tasks-page
+{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: calc(100svh - 64px);
+}
+
+.tasks-page--with-panel
+{
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 448px);
+}
+
+/* 中等屏幕缩小侧栏宽度 */
+@media (max-width: 1100px)
+{
+
+  .tasks-page--with-panel
+  {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+/* 窄屏时创建面板移到列表上方 */
+@media (max-width: 900px)
+{
+
+  .tasks-page--with-panel
+  {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

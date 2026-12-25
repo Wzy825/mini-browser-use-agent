@@ -130,6 +130,10 @@ func createTable(ctx context.Context, db *sql.DB) error {
 		DELETE FROM run_waits WHERE run_id=NEW.run_id;
 		DELETE FROM pending_run_control WHERE run_id=NEW.run_id;
 	END;
+	CREATE TABLE IF NOT EXISTS run_screenshots (
+		asset_id INTEGER PRIMARY KEY REFERENCES run_assets(id) ON DELETE CASCADE,
+		jpeg BLOB NOT NULL CHECK(length(jpeg) BETWEEN 1 AND 4194304)
+	);
 
 	CREATE TABLE IF NOT EXISTS outbox (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,

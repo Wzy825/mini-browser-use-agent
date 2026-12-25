@@ -11,7 +11,21 @@ const sections = [
   { key: 'replay', label: '回放定位' },
 ]
 
+function screenshotUrl(runId, step, ref) {
+  if (!Number.isInteger(step) || step < 1) return null
+  const path = `/api/runs/${encodeURIComponent(runId)}/artifacts/screenshots/${step}`
+  return ref === path ? path : null
+}
+
+function ScreenshotLink({ href, step }) {
+  return (
+    <Button className="screenshot-link" type="link" href={href} target="_blank" rel="noopener noreferrer"
+      aria-label={`查看第 ${step} 步截图（新窗口）`}>查看截图</Button>
+  )
+}
+
 function Verdict({ report }) {
+  const screenshot = screenshotUrl(report.run_id, report.failed_step, report.evidence?.screenshot)
   return (
     <Descriptions bordered column={1} size="small">
       <Descriptions.Item label="执行状态">
@@ -24,6 +38,11 @@ function Verdict({ report }) {
       <Descriptions.Item label="实际标题">{report.actual || '—'}</Descriptions.Item>
       {report.reason && <Descriptions.Item label="原因">{report.reason}</Descriptions.Item>}
       {report.failed_step && <Descriptions.Item label="失败步骤">{report.failed_step}</Descriptions.Item>}
+      {screenshot && (
+        <Descriptions.Item label="失败现场">
+          <ScreenshotLink href={screenshot} step={report.failed_step} />
+        </Descriptions.Item>
+      )}
     </Descriptions>
   )
 }
@@ -78,6 +97,11 @@ function Report({ runId }) {
             { title: '产物编号', dataIndex: 'artifact_id' },
             { title: '类型', dataIndex: 'kind', render: kind => ({ screenshot: '截图', download: '下载文件' })[kind] || kind },
             { title: '步骤', render: (_, row) => row.step_no ?? '—' },
+            { title: '截图', render: (_, row) => {
+              const href = row.kind === 'screenshot' && row.run_id === runId &&
+                screenshotUrl(runId, row.step_no, row.source_ref)
+              return href ? <ScreenshotLink href={href} step={row.step_no} /> : '—'
+            } },
             { title: '会话编号', dataIndex: 'session_id' },
           ]} />
       )}

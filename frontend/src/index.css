@@ -334,6 +334,7 @@ h3 {
   .sidebar {
     display: flex;
     width: 100%;
+    overflow-x: auto;
     padding: 8px 12px;
     border-right: 0;
     border-bottom: 1px solid var(--border);

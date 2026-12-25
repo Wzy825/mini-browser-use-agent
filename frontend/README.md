@@ -73,6 +73,8 @@ VITE_USE_MOCK=false
 | 200，`passed: false` | 标题不一致或任务执行失败。可将预期标题改成其他文字，重新创建任务验证。 |
 | 409，`EVALUATION_UNAVAILABLE` | 查看页面显示的后端提示。任务尚未成功或失败时稍后重查；创建时未设置预期标题需新建测评任务；成功运行缺少实际标题时检查执行时间线。 |
 
+后端[开启失败截图](../backend/README.md#保存失败截图)后，若失败步骤已归档内置截图，可在「执行产物」点击「查看截图」。若测评结果关联了该失败步骤，也可从「失败现场」打开同一张图。截图在新标签页打开，会话结束后仍可查看。
+
 ### 开发代理与接口路径
 
 Axios 使用 `/api` 前缀。[Vite 开发代理](vite.config.js) 将请求转发到 `http://127.0.0.1:8080`。普通任务接口移除该前缀，测评中心和浏览器会话接口保留完整路径。字段及响应样例见[接口约定](../docs/api-contract.md)。
@@ -86,6 +88,7 @@ Axios 使用 `/api` 前缀。[Vite 开发代理](vite.config.js) 将请求转发
 | `GET /api/runs/:runId/evaluation` | `GET /api/runs/:runId/evaluation` |
 | `GET /api/runs/:runId/timeline` | `GET /api/runs/:runId/timeline` |
 | `GET /api/runs/:runId/artifacts` | `GET /api/runs/:runId/artifacts` |
+| `GET /api/runs/:runId/artifacts/screenshots/2` | `GET /api/runs/:runId/artifacts/screenshots/2` |
 | `GET /api/runs/:runId/replay?step_no=1` | `GET /api/runs/:runId/replay?step_no=1`（用实际步号替换 1） |
 
 ## 单独验证浏览器预览

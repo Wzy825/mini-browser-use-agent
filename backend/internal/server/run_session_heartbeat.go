@@ -8,7 +8,7 @@ import (
 // Renew idle time only while this run still owns the session.
 func (d Deps) keepRunSession(c *gin.Context) {
 	if d.History == nil || d.Sessions == nil {
-		notImplemented(c.Writer, "Agent Run Session")
+		notImplemented(c, "Agent Run Session")
 		return
 	}
 	id := c.Param("sessionId")

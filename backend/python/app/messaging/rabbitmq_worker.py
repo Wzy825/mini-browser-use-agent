@@ -14,14 +14,14 @@ from app.config import (
     RABBITMQ_CANCEL_ROUTING_KEY,
     RABBITMQ_CONTROL_QUEUE,
     RABBITMQ_CONTROL_ROUTING_KEY,
-    RABBITMQ_EXECUTE_RETRY_QUEUE,
-    RABBITMQ_EXECUTE_RETRY_ROUTING_KEY,
-    RABBITMQ_URL,
     RABBITMQ_EXCHANGE,
     RABBITMQ_EXECUTE_QUEUE,
-    RABBITMQ_RESULT_QUEUE,
+    RABBITMQ_EXECUTE_RETRY_QUEUE,
+    RABBITMQ_EXECUTE_RETRY_ROUTING_KEY,
     RABBITMQ_EXECUTE_ROUTING_KEY,
+    RABBITMQ_RESULT_QUEUE,
     RABBITMQ_RESULT_ROUTING_KEY,
+    RABBITMQ_URL,
 )
 from app.models.message import (
     AgentControlEvent,
@@ -638,7 +638,6 @@ class RabbitMQWorker:
             await asyncio.gather(
                 agent_task, heartbeat_task, return_exceptions=True
             )
-
 
     async def _defer_request(self, exchange, message):
         await exchange.publish(

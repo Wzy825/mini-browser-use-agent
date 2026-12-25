@@ -1,0 +1,237 @@
+.task-list-section
+{
+  min-width: 0;
+  padding: 32px 28px;
+}
+
+.page-heading
+{
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 26px;
+}
+
+.page-heading .muted
+{
+  margin-top: 6px;
+}
+
+.heading-actions
+{
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 任务状态筛选 */
+.task-filters
+{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.task-filters button
+{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  background: #fffdfa;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: #71665b;
+  font-size: 12px;
+}
+
+.task-filters .filter-active
+{
+  background: #fff2e8;
+  color: var(--accent);
+  border-color: #e6a77f;
+}
+
+/* 圆点大小固定，颜色随任务状态变化 */
+.status-dot
+{
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background-color: var(--status-color);
+}
+
+/* 表格在空间不足时允许横向滚动 */
+.task-table-scroll
+{
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fffdfa;
+}
+
+.task-table
+{
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.task-table th
+{
+  text-align: left;
+  color: #6b5e51;
+  background: #f1ede7;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.task-table th,
+.task-table td
+{
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-table tr:last-child td
+{
+  border-bottom: 0;
+}
+
+.task-table td:first-child
+{
+  min-width: 150px;
+  max-width: 300px;
+  overflow-wrap: anywhere;
+}
+
+.task-table strong
+{
+  display: block;
+  font-weight: 600;
+}
+
+.task-table small
+{
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+.table-link
+{
+  display: inline-block;
+  border: 1px solid #d9bfa9;
+  padding: 2px 12px;
+  border-radius: 5px;
+  white-space: nowrap;
+  color: #75573d;
+}
+
+.task-row-actions
+{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-row-actions button
+{
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.task-empty
+{
+  padding: 80px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.task-empty h2
+{
+  font-size: 16px;
+  margin-bottom: 8px;
+  color: #54493e;
+}
+
+.task-list-footer
+{
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 16px;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/*分页操作区*/
+.pagination
+{
+  display: flex;
+  align-items: center;
+  gap:6px;
+}
+/*分页按钮*/
+.pagination button
+{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 30px;
+  height: 30px;
+  padding: 0;
+
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.pagination button:disabled
+{
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+/*当前选中的页码*/
+.pagination .page-active
+{
+  background:var(--accent);
+  border-color:var(--accent);
+  color: #fff;
+}
+
+@media (max-width: 1100px)
+{
+  .task-list-section
+  {
+    padding: 24px 18px;
+  }
+
+  .page-heading
+  {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+}
+
+@media (max-width: 900px)
+{
+  .task-empty
+  {
+    padding: 32px 20px;
+  }
+
+}
