@@ -40,6 +40,9 @@ const (
 	resultDLQ    = "agent.result.dlq"
 	resultDLQKey = "agent.result.dlq"
 
+	controlQueue      = "agent.control"
+	controlRoutingKey = "agent.control"
+
 	resultRetryCountHeader = "x-agent-retry-count"
 	resultFailureReason    = "x-agent-failure-reason"
 
@@ -94,6 +97,20 @@ func NewRabbitMQClient(url string) (*RabbitMQClient, error) {
 		false,
 		nil,
 	)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+
+	_, err = publishChannel.QueueDeclare(
+		controlQueue,
+		true,
+		false,
+		false,
+		false,
+		nil,
+	)
+
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -195,6 +212,19 @@ func NewRabbitMQClient(url string) (*RabbitMQClient, error) {
 		return nil, err
 	}
 
+	err = publishChannel.QueueBind(
+		controlQueue,
+		controlRoutingKey,
+		agentExchange,
+		false,
+		nil,
+	)
+
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+
 	// 开启 Publisher Confirm。
 	err = publishChannel.Confirm(false)
 	if err != nil {
@@ -233,6 +263,26 @@ func (r *RabbitMQClient) PublishExecute(
 	return r.PublishRaw(ctx, executeRoutingKey, body)
 }
 
+func (r *RabbitMQClient) PublishControl(
+    ctx context.Context,
+    request AgentControlRequest,
+) error {
+    body, err := json.Marshal(request)
+
+    if err != nil {
+        return fmt.Errorf(
+            "marshal control request failed: %w",
+            err,
+        )
+    }
+
+    return r.PublishRaw(
+        ctx,
+        controlRoutingKey,
+        body,
+    )
+}
+
 func (r *RabbitMQClient) ConsumerResults(
 	ctx context.Context,
 	handler ResultHandler,
@@ -260,6 +310,36 @@ func (r *RabbitMQClient) ConsumerResults(
 				return nil
 			}
 
+			var envelope struct {
+				MessageType string `json:"message_type"`
+			}
+			if err := json.Unmarshal(delivery.Body, &envelope); err == nil && envelope.MessageType == "control_event" {
+				var event AgentControlEvent
+				eventErr := json.Unmarshal(delivery.Body, &event)
+				if eventErr == nil {
+					if controlHandler, ok := handler.(interface {
+						HandleControlEvent(context.Context, AgentControlEvent) error
+					}); ok {
+						eventErr = controlHandler.HandleControlEvent(ctx, event)
+					} else {
+						eventErr = fmt.Errorf("%w: control handler unavailable", ErrPermanentResult)
+					}
+				}
+				if eventErr != nil {
+					var forwardErr error
+					if errors.Is(eventErr, ErrPermanentResult) {
+						forwardErr = r.forwardToDLQ(ctx, delivery, eventErr.Error())
+					} else {
+						forwardErr = r.retryResult(ctx, delivery)
+					}
+					if forwardErr != nil {
+						_ = delivery.Nack(false, true)
+						continue
+					}
+				}
+				_ = delivery.Ack(false)
+				continue
+			}
 			var result AgentExecuteResult
 
 			if err := json.Unmarshal(delivery.Body, &result); err != nil {

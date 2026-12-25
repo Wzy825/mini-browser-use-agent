@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic_ai import Agent, RunContext
 
 from app.tools.browser_deps import BrowserDeps
+from app.services.run_control import ReplanRequired
 
 
 async def observe_page(
@@ -13,9 +14,16 @@ async def observe_page(
     观察当前浏览器页面，获取页面内容和可交互元素。
     """
 
-    deps = ctx.deps
-    step_no = deps.next_step_no()
+    return await refresh_page(ctx.deps)
 
+
+async def refresh_page(deps):
+    async with deps.control.tool_lock, deps.control.operation(deps.epoch):
+        return await _observe(deps)
+
+
+async def _observe(deps):
+    step_no = deps.next_step_no()
     result = await deps.client.observe(
         session_id=deps.session_id,
         payload={
@@ -61,8 +69,35 @@ async def act_on_page(
         action["element_id"] = element_id
 
     deps = ctx.deps
-    step_no = deps.next_step_no()
+    async with deps.control.tool_lock:
+        await deps.control.checkpoint(deps.epoch)
+        if action_type == "click":
+            snapshot = deps.latest_observation or {}
+            element = next((item for item in snapshot.get("elements") or []
+                            if item.get("id") == element_id), None)
+            if not element or not snapshot.get("url"):
+                raise ReplanRequired("点击目标缺少页面观察，请重新观察")
+            label = element.get("name", "").strip()
+            names = {"submit", "提交", "确认提交", "delete", "删除", "pay", "支付", "send", "发送"}
+            if deps.confirm_sensitive or label.casefold() in names:
+                # IDs are scoped to an observation. Bind approval to the whole visible
+                # form, including values, and refresh the observation after approval.
+                key = (snapshot["url"], element.get("frame"), element.get("role"), label)
+                await deps.control.require_approval(
+                    key, f"{snapshot['url']} · 点击「{label}」", "click"
+                )
+                async with deps.control.operation(deps.epoch):
+                    fresh = await _observe(deps)
+                    if any(fresh.get(k) != snapshot.get(k)
+                           for k in ("url", "title", "elements")):
+                        raise ReplanRequired("审批期间页面或表单已变化，请重新规划")
+                    return await _act(deps, action)
+        async with deps.control.operation(deps.epoch):
+            return await _act(deps, action)
 
+
+async def _act(deps, action):
+    step_no = deps.next_step_no()
     result = await deps.client.act(
         session_id=deps.session_id,
         payload={

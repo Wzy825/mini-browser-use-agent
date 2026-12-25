@@ -112,6 +112,10 @@ func (r *SQLiteRunRepository) CreateWithOutbox(
 		}
 	}
 
+	if _, err := tx.ExecContext(ctx, "INSERT INTO run_configs VALUES(?,?,?,?)", run.RunID, run.WorkflowID, run.ProfileID, run.ConfirmSensitive); err != nil {
+		return err
+	}
+
 	const outboxQuery = `
 		INSERT INTO outbox (
 			message_id,
@@ -213,7 +217,9 @@ func (r *SQLiteRunRepository) GetByID(
 		return nil, fmt.Errorf("get run: %w", err)
 	}
 
-	// 处理 Session
+	if err := readControlDetail(ctx, tx, &run); err != nil {
+		return nil, err
+	}
 	// 处理 Session
 	if sessionID.Valid {
 		run.Session = &Session{
@@ -544,7 +550,7 @@ func (r *SQLiteRunRepository) UpdateStatus(
 	}
 
 	// 4. 已经是 running，视为重复通知，幂等成功
-	if currentStatus == RunStatusRunning {
+	if currentStatus == RunStatusRunning || currentStatus == RunStatusPaused {
 		return nil
 	}
 	// 最终结果可能先于 RUNNING 通知到达；迟到的 RUNNING 也应当被确认。
@@ -605,7 +611,7 @@ func (r *SQLiteRunRepository) UpdateExecutionResult(
 			error = ?,
 			updated_at = ?
 		WHERE run_id = ?
-		AND status IN (?, ?)
+		AND (status IN (?, ?, ?) OR (status = 'blocked' AND EXISTS (SELECT 1 FROM run_waits w WHERE w.run_id=runs.run_id)) OR (status='canceled' AND result IS NULL AND ?='canceled'))
 		AND deleted_at IS NULL
 	`
 
@@ -619,6 +625,8 @@ func (r *SQLiteRunRepository) UpdateExecutionResult(
 		runID,
 		RunStatusRunning,
 		RunStatusPending,
+		RunStatusPaused,
+		status,
 	)
 	if err != nil {
 		return fmt.Errorf("update execution result: %w", err)
@@ -858,7 +866,8 @@ func isTerminalStatus(status RunStatus) bool {
 	switch status {
 	case RunStatusSucceeded,
 		RunStatusFailed,
-		RunStatusBlocked:
+		RunStatusBlocked,
+		RunStatusCanceled:
 		return true
 	default:
 		return false

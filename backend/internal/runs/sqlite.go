@@ -102,6 +102,35 @@ func createTable(ctx context.Context, db *sql.DB) error {
 	CREATE UNIQUE INDEX IF NOT EXISTS one_recording_per_run
 	ON run_assets(run_id) WHERE kind='recording';
 
+	CREATE TABLE IF NOT EXISTS pending_run_control (
+		run_id TEXT PRIMARY KEY REFERENCES runs(run_id), message_id TEXT NOT NULL UNIQUE, action TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS run_control_events (
+		message_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, event TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS run_configs (
+		run_id TEXT PRIMARY KEY REFERENCES runs(run_id), workflow_id TEXT NOT NULL,
+		profile_id TEXT NOT NULL, confirm_sensitive INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS run_workflow_history ON run_configs(workflow_id);
+	CREATE TABLE IF NOT EXISTS run_waits (
+		run_id TEXT PRIMARY KEY REFERENCES runs(run_id), kind TEXT NOT NULL,
+		approval_id TEXT, action TEXT, description TEXT
+	);
+	CREATE TABLE IF NOT EXISTS run_approval_decisions (
+		run_id TEXT NOT NULL, approval_id TEXT NOT NULL, decision TEXT NOT NULL,
+		message_id TEXT NOT NULL UNIQUE, PRIMARY KEY(run_id, approval_id)
+	);
+	CREATE TABLE IF NOT EXISTS run_control_errors (
+		run_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, reason TEXT NOT NULL
+	);
+	CREATE TRIGGER IF NOT EXISTS finish_run_control AFTER UPDATE OF result, deleted_at ON runs
+	WHEN NEW.result IS NOT NULL OR NEW.deleted_at IS NOT NULL
+	BEGIN
+		DELETE FROM run_waits WHERE run_id=NEW.run_id;
+		DELETE FROM pending_run_control WHERE run_id=NEW.run_id;
+	END;
+
 	CREATE TABLE IF NOT EXISTS outbox (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		message_id TEXT NOT NULL UNIQUE,

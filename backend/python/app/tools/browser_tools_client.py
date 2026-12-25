@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 import httpx
@@ -131,6 +132,19 @@ class BrowserToolsClient:
             )
 
         return data
+
+    async def wait_run_running(self, run_id: str, current):
+        async with asyncio.timeout(30):
+            while current():
+                details = await self._request("GET", f"/runs/{run_id}")
+                if details.get("status") == "running":
+                    return
+                if details.get("status") not in {"paused", "blocked"}:
+                    raise BrowserToolsError("run cannot resume", code="INVALID_RUN_STATE")
+                await asyncio.sleep(0.15)
+
+    async def keep_run_session(self, run_id: str, session_id: str):
+        return await self._request("POST", f"/runs/{run_id}/sessions/{session_id}/heartbeat")
 
     async def stop_session(
         self,

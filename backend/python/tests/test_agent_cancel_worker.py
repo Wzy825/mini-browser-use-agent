@@ -23,6 +23,8 @@ def worker(monkeypatch):
     from app.messaging.rabbitmq_worker import RabbitMQWorker
 
     instance = RabbitMQWorker.__new__(RabbitMQWorker)
+    from app.services.run_control import RunControlRegistry
+    instance._controls = RunControlRegistry()
     instance._execution_repository = SimpleNamespace(cancel_run=Mock())
     return instance
 
