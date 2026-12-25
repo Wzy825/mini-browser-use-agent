@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+func safeRunID(runID string) string {
+	var b strings.Builder
+	for _, r := range runID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "run"
+	}
+	return b.String()
+}
+
 // ArtifactsRoot 持久产物根目录（env MBA_ARTIFACTS_DIR，默认 ./data/artifacts）。
 func ArtifactsRoot() string {
 	if v := strings.TrimSpace(os.Getenv("MBA_ARTIFACTS_DIR")); v != "" {
@@ -119,9 +133,13 @@ func (s *Session) collectDownloads(runID string, step int, before map[string]int
 		if safe == "" || safe == "." || safe == ".." || strings.ContainsAny(safe, `/\`) {
 			continue
 		}
-		newName := "dl_step" + strconv.Itoa(step) + "_" + safe
+		uniq := strconv.FormatInt(time.Now().UnixNano(), 36)
+		newName := "dl_" + safeRunID(runID) + "_step" + strconv.Itoa(step) + "_" + uniq + "_" + safe
 		oldPath := filepath.Join(dir, safe)
 		newPath := filepath.Join(dir, newName)
+		if _, err := os.Stat(newPath); err == nil {
+			continue // 不覆盖已存在产物
+		}
 		if err := os.Rename(oldPath, newPath); err != nil {
 			continue
 		}
@@ -153,7 +171,8 @@ func (s *Session) addStepScreenshot(ctx context.Context, runID string, step int,
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
 	}
-	name := "shot_step" + strconv.Itoa(step) + ".jpg"
+	name := "shot_" + safeRunID(runID) + "_step" + strconv.Itoa(step) +
+		"_" + strconv.FormatInt(time.Now().UnixNano(), 36) + ".jpg"
 	if err := os.WriteFile(filepath.Join(dir, name), jpg, 0o644); err != nil {
 		return
 	}

@@ -11,8 +11,9 @@ type ProfileMark interface {
 	MarkUsed(profileID string, now time.Time, sites []string)
 }
 
-// RunStateFunc 查询 Run 当前状态；found=false 表示库里查不到。
-type RunStateFunc func(ctx context.Context, runID string) (status string, found bool)
+// RunStateFunc 查询 Run 当前状态；waitReason 为 Run.WaitReason（blocked 时可能是 human/approval），
+// found=false 表示库里查不到。
+type RunStateFunc func(ctx context.Context, runID string) (status, waitReason string, found bool)
 
 // Manager 会话注册表。并发安全；负责建、查、停、列表和空闲回收。
 type Manager struct {
@@ -297,7 +298,7 @@ func (m *Manager) sweep() {
 
 		case s.RunID() != "" && lookup != nil:
 			// ② 绑定了 run：按 run 状态决定，不按空闲回收
-			status, found := lookup(ctx, s.RunID())
+			status, wait, found := lookup(ctx, s.RunID())
 			switch {
 			case !found:
 				if s.IdleFor() > m.ttl {
@@ -305,10 +306,11 @@ func (m *Manager) sweep() {
 				}
 			case status == "pending" || status == "running" || status == "paused":
 				s.Touch() // run 还活着 → 保活
+			case status == "blocked" && wait != "":
+				s.Touch() // 等待人工/审批（活跃等待）→ 保活
 			default:
 				reason = "任务已结束(" + status + ")"
 			}
-
 		case s.IdleFor() > m.ttl:
 			// ③ 没绑 run（或没注入查询）→ 空闲回收
 			reason = "空闲超时"
