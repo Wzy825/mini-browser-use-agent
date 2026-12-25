@@ -1,12 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ChevronDown, X, Play, UserRound, Table2, FileText, Braces, Clock3, SquarePlay, ShieldCheck,
 } from 'lucide-react'
 import { useCreateRunMutation } from '../../api/runsApi'
+import { buildCreateRunRequest } from '../../api/createRunRequest'
+import { listProfiles } from '../../api/profiles'
 import './CreateRunPanel.css'
 
-// 下拉选项仅用于本地样例，真实配置以后端接口为准。
+const useMock = import.meta.env.VITE_USE_MOCK === 'true'
+
+// 尚无真实接口支持的下拉选项只供演示模式使用。
 const formatIcons = {
   '结构化表格（Markdown）': Table2,
   '纯文本': FileText,
@@ -19,17 +23,17 @@ const fields = [
   { name: 'timeLimit', label: '运行时限', icon: Clock3, options: ['30 分钟', '15 分钟', '60 分钟'] },
 ]
 
-function TaskSelect({ name, label, icon, options }) {
+function TaskSelect({ name, label, icon, options, disabled = false }) {
   const [value, setValue] = useState(options[0])
   // 输出格式按选中值切换图标，其余下拉框沿用固定图标。
   const Icon = name === 'format' ? formatIcons[value] : icon
 
   return (
     <div className="form-field">
-      <label htmlFor={name}>{label} <span>*</span></label>
+      <label htmlFor={name}>{label}{disabled ? '（暂未接入）' : '（模拟）'}</label>
       <div className="task-select">
         <Icon size={18} aria-hidden="true" />
-        <select id={name} name={name} required value={value} onChange={event => setValue(event.target.value)}>
+        <select id={name} name={name} disabled={disabled} value={value} onChange={event => setValue(event.target.value)}>
           {options.map(option => <option key={option}>{option}</option>)}
         </select>
         <ChevronDown size={17} aria-hidden="true" />
@@ -38,7 +42,7 @@ function TaskSelect({ name, label, icon, options }) {
   )
 }
 
-function TaskSwitch({ name, icon: Icon, label, description }) {
+function TaskSwitch({ name, icon: Icon, label, description, disabled = false, defaultChecked = true }) {
   return (
     <label className="task-switch">
       <Icon size={20} aria-hidden="true" />
@@ -46,8 +50,33 @@ function TaskSwitch({ name, icon: Icon, label, description }) {
         <strong>{label}</strong>
         <small>{description}</small>
       </span>
-      <input type="checkbox" role="switch" name={name} defaultChecked />
+      <input type="checkbox" role="switch" name={name} defaultChecked={defaultChecked} disabled={disabled} />
     </label>
+  )
+}
+
+function RealProfileSelect({ selected, setSelected, state, refresh }) {
+  const { options, status, error } = state
+  const unavailable = status !== 'ready' || !options.length
+  return (
+    <div className="form-field">
+      <label htmlFor="profileId">Profile（可选）</label>
+      <div className="task-select">
+        <UserRound size={18} aria-hidden="true" />
+        <select id="profileId" name="profileId" disabled={unavailable} value={selected}
+          onChange={event => setSelected(event.target.value)}>
+          <option value="">{status === 'loading' ? '正在加载 Profile…' : '不选择（临时浏览器）'}</option>
+          {options.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+        </select>
+        <ChevronDown size={17} aria-hidden="true" />
+      </div>
+      <small>使用已有浏览器数据；网站登录状态需在网页内确认。</small>
+      {status === 'ready' && !options.length && <small>暂无可选择的 Profile。</small>}
+      {status === 'error' && <div role="status" className="profile-load-error">
+        <small>Profile 加载失败：{error}。仍可创建临时任务。</small>
+        <button type="button" className="secondary-button" onClick={refresh}>重试</button>
+      </div>}
+    </div>
   )
 }
 
@@ -75,31 +104,61 @@ export default function CreateRunPanel({ initialGoal, onClose }) {
   // 请求状态交给 RTK Query，表单校验提示由页面管理。
   const [createRun, { isLoading: submitting, error: createError }] = useCreateRunMutation()
   const [validationError, setValidationError] = useState('')
+  const [selectedProfile, setSelectedProfile] = useState('')
+  const [profileState, setProfileState] = useState({ options: [], status: 'loading', error: '' })
+  const [profileRefresh, setProfileRefresh] = useState(0)
+
+  useEffect(() => {
+    if (useMock) return undefined
+    const controller = new AbortController()
+    listProfiles(controller.signal).then(options => {
+      if (!controller.signal.aborted) setProfileState({ options, status: 'ready', error: '' })
+    }).catch(error => {
+      if (!controller.signal.aborted) setProfileState({
+        options: [], status: 'error', error: error.response?.data?.error?.message || error.message,
+      })
+    })
+    return () => controller.abort()
+  }, [profileRefresh])
+
+  function refreshProfiles() {
+    setSelectedProfile('')
+    setProfileState({ options: [], status: 'loading', error: '' })
+    setProfileRefresh(value => value + 1)
+  }
   const error = validationError || (createError && (createError.message || '创建失败，请稍后重试'))
 
   async function handleSubmit(event) {
     event.preventDefault()
     if (submitting) return
     const formData = new FormData(event.currentTarget)
-    const goal = formData.get('goal').trim()
-    const startUrl = formData.get('startUrl').trim()
-    const expectedTitle = formData.get('expectedTitle').trim()
-    if (!goal || !startUrl) {
-      setValidationError('请填写任务目标和测试页地址')
+    let params
+    try {
+      const profileId = useMock ? '' : selectedProfile
+      if (profileId && (profileState.status !== 'ready' || !profileState.options.some(item => item.id === profileId))) {
+        throw new Error('所选 Profile 已不可用，请重新选择')
+      }
+      params = buildCreateRunRequest({
+        goal: formData.get('goal'),
+        startUrl: formData.get('startUrl'),
+        expectedTitle: formData.get('expectedTitle'),
+        profileId,
+        confirmSensitive: formData.has('confirmSensitive'),
+      })
+    } catch (error) {
+      setValidationError(error.message)
       return
     }
     setValidationError('')
     const { data: created } = await createRun({
-      goal,
-      startUrl,
-      expectedTitle: expectedTitle || undefined,
-      mockSettings: {
+      ...params,
+      ...(useMock ? { mockSettings: {
         profile: formData.get('profile'),
         format: formData.get('format'),
         timeLimit: formData.get('timeLimit'),
         record: formData.has('record'),
         confirmSensitive: formData.has('confirmSensitive'),
-      },
+      } } : {}),
     })
 
     // 请求失败时留在表单，错误信息由 Hook 提供。
@@ -119,19 +178,23 @@ export default function CreateRunPanel({ initialGoal, onClose }) {
       <form className="create-form" onSubmit={handleSubmit} aria-busy={submitting}>
         <TaskGoal initialGoal={initialGoal} />
         <div className="form-field">
-          <label htmlFor="startUrl">测试页地址 <span>*</span></label>
-          <input id="startUrl" name="startUrl" type="url" required placeholder="https://example.test/demo" />
+          <label htmlFor="startUrl">起始网址（可选）</label>
+          <input id="startUrl" name="startUrl" type="url" placeholder="https://example.test/demo" />
+          <small>不填写时由 Agent 按任务目标选择起始网站。</small>
           <label htmlFor="expectedTitle">预期页面标题（可选）</label>
           <input id="expectedTitle" name="expectedTitle" type="text" placeholder="例如：Example Domain" />
         </div>
-        {fields.map(field => (
-          <TaskSelect key={field.name} {...field} />
+        {!useMock && <RealProfileSelect selected={selectedProfile} setSelected={setSelectedProfile}
+          state={profileState} refresh={refreshProfiles} />}
+        {fields.filter(field => useMock || field.name !== 'profile').map(field => (
+          <TaskSelect key={field.name} {...field} disabled={!useMock} />
         ))}
         <div>
-          <TaskSwitch name="record" icon={SquarePlay} label="保存录像"
-            description="记录任务执行过程，便于回放与复盘" />
-          <TaskSwitch name="confirmSensitive" icon={ShieldCheck} label="敏感操作前确认"
-            description="涉及登录、支付、下单等敏感操作时暂停并确认" />
+          <TaskSwitch name="record" icon={SquarePlay} label={useMock ? '保存录像（模拟）' : '保存录像（暂未接入）'}
+            description={useMock ? '记录任务执行过程，便于回放与复盘' : '录像设置暂不随任务提交'} disabled={!useMock} defaultChecked={useMock} />
+          <TaskSwitch name="confirmSensitive" icon={ShieldCheck} label="点击前人工确认"
+            description={useMock ? '模拟确认设置' : '开启后每次点击前请求审批；关闭后敏感点击仍可能需要审批。真实审批页面暂未接入。'}
+            defaultChecked={useMock} />
         </div>
         {error && <p className="inline-error" role="alert">{error}</p>}
         <div className="form-submit">

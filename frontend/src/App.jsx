@@ -6,6 +6,7 @@ import { lazy, Suspense, useState } from 'react'
 const BrowserPage = lazy(() => import('./pages/BrowserPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 const EvaluationPage = lazy(() => import('./pages/EvaluationPage'))
+const WorkflowPage = lazy(() => import('./pages/WorkflowPage'))
 import {List, House, PanelTop, Workflow, UserRound, ChartColumn, CircleUserRound, ChevronDown} from 'lucide-react'
 
 export default function App() {
@@ -34,7 +35,6 @@ export default function App() {
       </header>
       <div className="app-body">
         <nav className="sidebar" aria-label="主导航">
-          {/* 未实现页面只展示规划入口，不提供无效链接。 */}
           <NavLink className="nav-item" to="/" end>
             <House size={20} strokeWidth={1.8}/>
             <span>首页</span>
@@ -47,11 +47,10 @@ export default function App() {
             <PanelTop size={20} strokeWidth={1.8}/>
             <span>浏览器</span>
           </NavLink>
-          <span className="nav-item unavailable">
+          <NavLink className="nav-item" to="/workflows">
             <Workflow size={20} strokeWidth={1.8}/>
             <span>工作流</span>
-            <small>待开发</small>
-          </span>
+          </NavLink>
           <NavLink className="nav-item" to="/profiles">
             <UserRound size={20} strokeWidth={1.8}/>
             <span>Profile</span>
@@ -76,6 +75,11 @@ export default function App() {
             <Route path="/browsers" element={
               <Suspense fallback={<div role="status">正在加载浏览器…</div>}>
                 <BrowserPage />
+              </Suspense>
+            } />
+            <Route path="/workflows" element={
+              <Suspense fallback={<div role="status">正在加载工作流…</div>}>
+                <WorkflowPage />
               </Suspense>
             } />
             <Route path="/" element={<HomePage />} />

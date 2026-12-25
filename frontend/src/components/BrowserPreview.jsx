@@ -1,6 +1,7 @@
 import './BrowserPreview.css'
 import useRemoteInput from '../hooks/useRemoteInput'
 import { createControlChannel } from '../api/controlChannel'
+import { isTerminalRun } from '../constants/runControl'
 import { useEffect, useRef, useState } from 'react'
 
 // 每次连接独立管理画面和错误，避免旧连接影响新会话。
@@ -215,6 +216,7 @@ export default function BrowserPreview({
   error,
   address,
   runStatus,
+  waitReason,
   onDisconnect,
   blockedReason,
   isControlling = false,
@@ -227,13 +229,15 @@ export default function BrowserPreview({
   const [attempt, setAttempt] = useState(0)
   // 任务结束后，会话信息仍可能是 ready。此时卸载 PreviewStream，让它清理连接。
   const completed = runStatus === 'succeeded'
+  const canceled = runStatus === 'canceled'
+  const terminal = isTerminalRun({ status: runStatus, waitReason })
   const taskFailed = runStatus === 'failed'
   const isFailed = !completed && (taskFailed || Boolean(error) || session?.status === 'failed')
-  const isReady = !completed && !isFailed && session?.status === 'ready'
+  const isReady = !terminal && !isFailed && session?.status === 'ready'
   const previewUrl = session?.previewUrl
   const sessionId = session?.sessionId
   const streaming = isReady && previewUrl && sessionId
-  const snapshot = (completed || taskFailed || blockedReason) &&
+  const snapshot = (terminal || blockedReason) &&
     (!sessionId || lastFrame.current?.sessionId === sessionId) && lastFrame.current?.blob
 
   let title = '正在启动浏览器'
@@ -241,6 +245,8 @@ export default function BrowserPreview({
 
   if (completed) {
     title = '任务已完成，实时预览已结束'
+  } else if (canceled) {
+    title = '任务已停止，实时预览已结束'
   } else if (taskFailed) {
     title = '任务执行失败'
     description = error?.message || (typeof error === 'string' && error) || '未提供失败原因'
@@ -270,7 +276,7 @@ export default function BrowserPreview({
 
       {blockedReason && (
         <div className="browser-preview__notice" role="status">
-          <strong>任务执行受阻</strong>
+          <strong>{waitReason === 'human' ? '等待人工协助' : waitReason === 'approval' ? '等待审批' : '任务执行受阻'}</strong>
           <p>{blockedReason}</p>
         </div>
       )}

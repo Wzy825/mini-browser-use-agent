@@ -225,3 +225,28 @@
     min-height: auto;
   }
 }
+
+.form-field small
+{
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.form-field select:disabled,
+.task-switch input:disabled
+{
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+.profile-load-error
+{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-load-error button
+{
+  flex-shrink: 0;
+}

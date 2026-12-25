@@ -1,16 +1,11 @@
 import http from './http.js'
+import { buildCreateRunRequest } from './createRunRequest.js'
 
 //创建、详情、任务操作
 
 //创建任务，返回 {runId, status}
-export async function createRun({ goal, startUrl, expectedTitle}) {
-    //axios把对象最为JSON请求体发送
-    const response = await http.post('/runs', {
-        goal,
-        startUrl,
-        expectedTitle
-    })
-
+export async function createRun(params) {
+    const response = await http.post('/runs', buildCreateRunRequest(params))
     return response.data
 }
 
