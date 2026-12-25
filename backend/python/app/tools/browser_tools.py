@@ -151,6 +151,10 @@ async def act_on_page(
 
                     return await _act(deps, action)
 
+        # 通用执行路径：open 与无需审批的 click 都必须执行真实浏览器动作。
+        async with deps.control.operation(deps.epoch):
+            return await _act(deps, action)
+
 async def _act(deps, action):
     step_no = deps.next_step_no()
     result = await deps.client.act(
