@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic_ai import Agent, RunContext
 
 from app.tools.browser_deps import BrowserDeps
+from app.services.run_control import ReplanRequired
 
 
 async def observe_page(
@@ -13,9 +14,16 @@ async def observe_page(
     观察当前浏览器页面，获取页面内容和可交互元素。
     """
 
-    deps = ctx.deps
-    step_no = deps.next_step_no()
+    return await refresh_page(ctx.deps)
 
+
+async def refresh_page(deps):
+    async with deps.control.tool_lock, deps.control.operation(deps.epoch):
+        return await _observe(deps)
+
+
+async def _observe(deps):
+    step_no = deps.next_step_no()
     result = await deps.client.observe(
         session_id=deps.session_id,
         payload={
@@ -30,6 +38,26 @@ async def observe_page(
 
     return result
 
+def _element_identity(element: dict) -> dict:
+    return {
+        key: value
+        for key, value in element.items()
+        if key != "id"
+    }
+
+
+def _approval_snapshot(snapshot: dict) -> dict:
+    return {
+        key: (
+            [
+                _element_identity(element)
+                for element in snapshot.get("elements") or []
+            ]
+            if key == "elements"
+            else value
+        )
+        for key, value in snapshot.items()
+    }
 
 async def act_on_page(
     ctx: RunContext[BrowserDeps],
@@ -61,8 +89,74 @@ async def act_on_page(
         action["element_id"] = element_id
 
     deps = ctx.deps
-    step_no = deps.next_step_no()
+    async with deps.control.tool_lock:
+        await deps.control.checkpoint(deps.epoch)
+        if action_type == "click":
+            snapshot = deps.latest_observation or {}
+            element = next((item for item in snapshot.get("elements") or []
+                            if item.get("id") == element_id), None)
+            if not element or not snapshot.get("url"):
+                raise ReplanRequired("点击目标缺少页面观察，请重新观察")
+            label = element.get("name", "").strip()
+            names = {"submit", "提交", "确认提交", "delete", "删除", "pay", "支付", "send", "发送"}
+            if deps.confirm_sensitive or label.casefold() in names:
+                
+                target = _element_identity(element)
 
+                approved_snapshot = _approval_snapshot({
+                    "url": snapshot.get("url"),
+                    "title": snapshot.get("title"),
+                    "elements": snapshot.get("elements"),
+                })
+
+                key = (
+                    snapshot["url"],
+                    element.get("frame"),
+                    element.get("role"),
+                    label,
+                )
+
+                await deps.control.require_approval(
+                    key,
+                    f"{snapshot['url']} · 点击「{label}」",
+                    "click",
+                )
+
+                async with deps.control.operation(deps.epoch):
+                    fresh = await _observe(deps)
+
+                    fresh_snapshot = _approval_snapshot({
+                        "url": fresh.get("url"),
+                        "title": fresh.get("title"),
+                        "elements": fresh.get("elements"),
+                    })
+
+                    if fresh_snapshot != approved_snapshot:
+                        raise ReplanRequired(
+                            "审批期间页面或表单已变化，请重新规划"
+                        )
+
+                    matches = [
+                        item
+                        for item in fresh.get("elements") or []
+                        if _element_identity(item) == target
+                    ]
+
+                    if len(matches) != 1 or not matches[0].get("id"):
+                        raise ReplanRequired(
+                            "审批目标不存在或存在歧义，请重新规划"
+                        )
+
+                    action["element_id"] = matches[0]["id"]
+
+                    return await _act(deps, action)
+
+        # 通用执行路径：open 与无需审批的 click 都必须执行真实浏览器动作。
+        async with deps.control.operation(deps.epoch):
+            return await _act(deps, action)
+
+async def _act(deps, action):
+    step_no = deps.next_step_no()
     result = await deps.client.act(
         session_id=deps.session_id,
         payload={

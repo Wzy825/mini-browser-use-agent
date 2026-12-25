@@ -91,10 +91,17 @@ func NewRouter(deps ...Deps) *gin.Engine {
 
 	// Agent 执行路由
 	if d.Runs != nil {
+		r.GET("/workflows", d.Runs.ListWorkflows)
+		r.GET("/workflows/:workflowId", d.Runs.GetWorkflow)
+		r.POST("/workflows/:workflowId/runs", d.Runs.RunWorkflow)
+		r.GET("/workflows/:workflowId/runs", d.Runs.WorkflowHistory)
 		r.POST("/runs", d.Runs.CreateRun)
 		r.GET("/runs", d.Runs.ListRuns)
 		r.GET("/runs/:runId", d.Runs.GetRun)
-		r.DELETE("/runs/:runId",d.Runs.DeleteRun)
+		r.DELETE("/runs/:runId", d.Runs.DeleteRun)
+		r.POST("/runs/:runId/actions", d.Runs.ControlRun)
+		r.POST("/runs/:runId/sessions/:sessionId/heartbeat", d.keepRunSession)
+		r.POST("/runs/:runId/approvals/:approvalId", d.Runs.DecideApproval)
 	} else {
 		r.POST("/runs", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
@@ -105,7 +112,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 		r.GET("/runs/:runId", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
 		})
-		r.DELETE("/runs/:runId",func(c *gin.Context) {
+		r.DELETE("/runs/:runId", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
 		})
 	}

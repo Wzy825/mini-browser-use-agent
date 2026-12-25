@@ -1,5 +1,6 @@
 from pathlib import Path
 import sqlite3
+import json
 
 class AgentExecutionRepository:
     def __init__(self, db_path: str = "data/agent_execution.db"):
@@ -46,6 +47,13 @@ class AgentExecutionRepository:
                     cancelled_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
+            )
+
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS stopped_runs (
+                    run_id TEXT PRIMARY KEY,
+                    stopped_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )"""
             )
 
             columns = {
@@ -101,6 +109,24 @@ class AgentExecutionRepository:
             ).fetchone()
             return row is not None
 
+    def request_stop(self, run_id: str) -> bool:
+        with self._get_connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            finished = connection.execute(
+                "SELECT 1 FROM agent_executions WHERE run_id=? AND status='finished'",
+                (run_id,),
+            ).fetchone()
+            if finished is not None:
+                return False
+            connection.execute("INSERT OR IGNORE INTO stopped_runs(run_id) VALUES(?)", (run_id,))
+            return True
+
+    def is_stopped(self, run_id: str) -> bool:
+        with self._get_connection() as connection:
+            return connection.execute(
+                "SELECT 1 FROM stopped_runs WHERE run_id=?", (run_id,)
+            ).fetchone() is not None
+
     def claim_or_get(
             self,
             message_id: str,
@@ -121,6 +147,16 @@ class AgentExecutionRepository:
             ).fetchone()
             if cancelled is not None:
                 return "cancelled", None
+
+            stopped = connection.execute(
+                "SELECT 1 FROM stopped_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            existing = connection.execute(
+                "SELECT status FROM agent_executions WHERE message_id=?",
+                (message_id,),
+            ).fetchone()
+            if stopped is not None and existing is None:
+                return "stopped", None
 
             cursor = connection.execute(
                 """
@@ -171,6 +207,11 @@ class AgentExecutionRepository:
                 if lease_until is not None and lease_until > now:
                     return "processing", execution
 
+                if stopped is not None:
+                    recovered = json.loads(interrupted_payload)
+                    recovered["status"] = "canceled"
+                    recovered["error"] = "stopped"
+                    interrupted_payload = json.dumps(recovered)
                 cursor = connection.execute(
                     """
                     UPDATE agent_executions
@@ -211,6 +252,15 @@ class AgentExecutionRepository:
         result_payload: str,
     ):
         with self._get_connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            stopped = connection.execute(
+                "SELECT 1 FROM stopped_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if stopped is not None:
+                payload = json.loads(result_payload)
+                payload["status"] = "canceled"
+                payload["error"] = "stopped"
+                result_payload = json.dumps(payload)
             cursor = connection.execute(
                 """
                 UPDATE agent_executions
@@ -231,6 +281,7 @@ class AgentExecutionRepository:
                 raise RuntimeError(
                     f"Failed to mark execution as finished: {message_id}"
                 )
+            return result_payload
 
     def renew_lease(
         self,

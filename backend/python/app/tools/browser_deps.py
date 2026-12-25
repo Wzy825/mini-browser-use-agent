@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from typing import Any
+from app.services.run_control import RunControl
 
 from app.tools.browser_tools_client import BrowserToolsClient
 
@@ -18,6 +19,9 @@ class BrowserDeps:
     session_id: str
 
     step_no: int = field(default=0)
+    control: RunControl = field(default_factory=RunControl)
+    epoch: int = 0
+    confirm_sensitive: bool = False
 
     # 保存最近一次真实 Observe 响应。
     latest_observation: dict[str, Any] | None = None

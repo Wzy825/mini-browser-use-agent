@@ -1,5 +1,6 @@
 
 import logging
+from app.services.run_control import RunControl, RunStoppedError, ReplanRequired
 
 from app.config import (
     BROWSER_TOOLS_BASE_URL,
@@ -12,6 +13,7 @@ from app.tools.browser_tools_client import (
     BrowserToolsError,
 )
 from app.tools.browser_deps import BrowserDeps
+from app.tools.browser_tools import refresh_page
 
 from app.agent.planner import Planner
 from app.agent.executor import Executor
@@ -37,7 +39,6 @@ from app.services.task_graph_validator import (
     TaskGraphValidator,
 )
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -57,6 +58,9 @@ class Orchestrator:
         goal: str,
         start_url: str,
         max_rounds: int = 50,
+        control: RunControl | None = None,
+        confirm_sensitive: bool = False,
+        profile_id: str = "",
     ):
         # 1. 创建当前 Run 独立的 HTTP Client
         client = BrowserToolsClient(
@@ -64,25 +68,42 @@ class Orchestrator:
         )
 
         session_id = None
+        control = control or RunControl()
+        if control.notify:
+            control.confirm_running = lambda current: client.wait_run_running(run_id, current)
+        task_state = None
 
         try:
-            # 2. 创建 Browser Session
-            session = await client.create_session(
-                payload={
-                    "client_request_id": run_id,
-                    "run_id": run_id,
-                    "project_id": BROWSER_PROJECT_ID,
-                    "timeout_minutes": BROWSER_SESSION_TIMEOUT_MINUTES,
-                    "viewport": {
-                        "w": 1440,
-                        "h": 900,
-                        "dpr": 1,
-                    },
-                    "start_url": start_url,
-                }
-            )
+            await control.checkpoint()
+            start_url = start_url.strip()
 
-            session_id = session.get("session_id")
+            if not start_url:
+                start_url = await self._planner.resolve_start_url(
+                    goal=goal
+                )
+
+                if not start_url:
+                    raise ValueError("Unable to resolve start URL")
+
+            # 2. 创建 Browser Session
+            async with control.operation():
+                session = await client.create_session(
+                    payload={
+                        "client_request_id": run_id,
+                        **({"profile_id": profile_id} if profile_id else {}),
+                        "run_id": run_id,
+                        "project_id": BROWSER_PROJECT_ID,
+                        "timeout_minutes": BROWSER_SESSION_TIMEOUT_MINUTES,
+                        "viewport": {
+                            "w": 1440,
+                            "h": 900,
+                            "dpr": 1,
+                        },
+                        "start_url": start_url,
+                    }
+                )
+
+                session_id = session.get("session_id")
 
             if not session_id:
                 raise BrowserToolsError(
@@ -90,11 +111,20 @@ class Orchestrator:
                     code="INVALID_RESPONSE",
                 )
 
+            async def read_holder():
+                details = await client.get_session(session_id)
+                return details.get("holder")
+
+            control.read_holder = read_holder
+            control.keep_session = lambda: client.keep_run_session(run_id, session_id)
+
             # 3. 创建本次 Run 共享的依赖对象
             deps = BrowserDeps(
                 client=client,
                 run_id=run_id,
                 session_id=session_id,
+                control=control,
+                confirm_sensitive=confirm_sensitive,
             )
 
             # 4. 初始化任务状态
@@ -113,12 +143,25 @@ class Orchestrator:
             for _ in range(max_rounds):
 
                 # Planner 观察页面并作出决策
-                decision = await self._call_planner(
-                    task_state=task_state,
-                    report=report,
-                    deps=deps,
-                    rejection_reason=rejection_reason,
-                )
+                await control.checkpoint()
+                try:
+                    if deps.epoch != control.epoch:
+                        deps.epoch = control.epoch
+                        deps.latest_observation = None
+                        await refresh_page(deps)
+                        rejection_reason = "人工已归还控制权，请根据最新页面重新规划。"
+
+                    decision = await self._call_planner(
+                        task_state=task_state,
+                        report=report,
+                        deps=deps,
+                        rejection_reason=rejection_reason,
+                    )
+                    await control.checkpoint(deps.epoch)
+                except ReplanRequired as exc:
+                    deps.latest_observation = None
+                    rejection_reason = str(exc)
+                    continue
 
                 rejection_reason = None
 
@@ -153,6 +196,14 @@ class Orchestrator:
                     }
 
                 # 检查任务是否结束
+                if decision.decision == DecisionType.WAIT_HUMAN and control.notify:
+                    await control.wait_for_human(decision.reason)
+                    task_state.status = TaskStatus.RUNNING
+                    deps.latest_observation = None
+                    rejection_reason = "人工已归还控制权，请重新观察当前页面并规划。"
+                    await self._save_task_state(task_state)
+                    continue
+
                 if result["terminal"]:
                     return {
                         "status": task_state.status.value,
@@ -174,11 +225,21 @@ class Orchestrator:
                     }
 
                 # Executor 执行 SubGoal
-                report = await self._dispatch_executor(
-                    subgoal=subgoal,
-                    task_state=task_state,
-                    deps=deps,
-                )
+                try:
+                    await control.checkpoint(deps.epoch)
+                    report = await self._dispatch_executor(
+                        subgoal=subgoal,
+                        task_state=task_state,
+                        deps=deps,
+                    )
+                    await control.checkpoint(deps.epoch)
+                except ReplanRequired as exc:
+                    subgoal.status = SubGoalStatus.RUNNING
+                    report = ExecutionReport(
+                        subgoal_id=subgoal.subgoal_id,
+                        status=ExecutionStatus.INTERRUPTED,
+                        summary=str(exc),
+                    )
 
                 # 更新任务状态并保存执行输出
                 await self._handle_execution_report(
@@ -191,9 +252,13 @@ class Orchestrator:
                 "task_state": task_state,
             }
 
+        except RunStoppedError:
+            return {"status": "canceled", "task_state": task_state}
         finally:
             # 6. 无论任务成功、失败还是异常，都尝试释放资源
 
+            control.keep_session = None
+            control.read_holder = None
             if session_id is not None:
                 try:
                     await client.stop_session(session_id)

@@ -100,8 +100,13 @@ class Executor:
         prompt = f"""
             请执行以下子目标。
 
-            初始网页地址：
+            任务最初的网页地址（仅作为历史参考）：
             {start_url}
+
+            浏览器当前页面可能已经发生变化，
+            请以 observe_page 的实际观察结果为准。
+            如果当前 SubGoal 明确要求访问新的网址，
+            应按照 SubGoal 的要求执行。
 
             SubGoal:
             {subgoal.model_dump_json(indent=2)}

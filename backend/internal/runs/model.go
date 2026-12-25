@@ -15,9 +15,35 @@ const (
 	RunStatusSucceeded RunStatus = "succeeded"
 	RunStatusFailed    RunStatus = "failed"
 	RunStatusBlocked   RunStatus = "blocked"
+	RunStatusCanceled  RunStatus = "canceled"
 )
 
+type Approval struct {
+	ApprovalID  string `json:"approvalId"`
+	Action      string `json:"action"`
+	Description string `json:"description"`
+	Status      string `json:"status"`
+}
+
+type ControlError struct {
+	RequestID string `json:"requestId"`
+	Reason    string `json:"reason"`
+}
+
+type ControlDetail struct {
+	WorkflowID       string        `json:"workflowId,omitempty"`
+	ProfileID        string        `json:"profileId,omitempty"`
+	ConfirmSensitive bool          `json:"confirmSensitive"`
+	ControlOwner     string        `json:"controlOwner"`
+	CanControl       bool          `json:"canControl"`
+	WaitReason       *string       `json:"waitReason"`
+	PendingAction    *string       `json:"pendingAction"`
+	Approval         *Approval     `json:"approval"`
+	ControlError     *ControlError `json:"controlError,omitempty"`
+}
+
 type Run struct {
+	ControlDetail
 	ExpectedTitle string    `json:"-"`
 	RunID         string    `json:"runId"`
 	Goal          string    `json:"-"`
@@ -58,12 +84,16 @@ type CreateRunResponse struct {
 }
 
 type CreateRunRequest struct {
-	ExpectedTitle string `json:"expectedTitle,omitempty"`
-	Goal          string `json:"goal"`
-	StartURL      string `json:"startUrl"`
+	WorkflowID       string `json:"-"`
+	ProfileID        string `json:"profileId,omitempty"`
+	ConfirmSensitive bool   `json:"confirmSensitive,omitempty"`
+	ExpectedTitle    string `json:"expectedTitle,omitempty"`
+	Goal             string `json:"goal"`
+	StartURL         string `json:"startUrl"`
 }
 
 type GetRunResponse struct {
+	ControlDetail
 	RunID   string    `json:"runId"`
 	Status  RunStatus `json:"status"`
 	Session *Session  `json:"session"`

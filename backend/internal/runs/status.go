@@ -17,6 +17,9 @@ func ToRunStatus(status agent.ExecuteStatus) (RunStatus, error) {
 	case agent.ExecuteStatusBlocked:
 		return RunStatusBlocked, nil
 
+	case agent.ExecuteStatusCanceled:
+		return RunStatusCanceled, nil
+
 	default:
 		return "", fmt.Errorf("unknown execute status: %s", status)
 	}
