@@ -6,6 +6,7 @@ function requestError(error) {
     const detail = error.response?.data?.error
     return {
         status: error.response?.status ?? 'FETCH_ERROR',
+        code: typeof detail === 'object' ? detail?.code : undefined,
         message: (typeof detail === 'string' ? detail : detail?.message) || error.message
     }
 }
@@ -20,11 +21,11 @@ export const runsApi = createApi({
     // 定义具体接口
     endpoints: (builder) => ({
 
-        // 提交表单时才触发，额外配置只交给 Mock 保存。
+        // 提交已实现的配置；演示字段只交给 Mock 保存。
         createRun: builder.mutation({
-            async queryFn({ goal, startUrl, expectedTitle, mockSettings }) {
+            async queryFn({ goal, startUrl, expectedTitle, profileId, confirmSensitive, mockSettings }) {
                 try {
-                    const data = await createRun({ goal, startUrl, expectedTitle }, mockSettings)
+                    const data = await createRun({ goal, startUrl, expectedTitle, profileId, confirmSensitive }, mockSettings)
                     if (!data?.runId) {
                         return { error: { status: 'INVALID_RESPONSE', message: '创建响应缺少任务编号' } }
                     }
@@ -44,7 +45,8 @@ export const runsApi = createApi({
             async queryFn({ runId, action }) {
                 try {
                     const data = await submitRunAction(runId, action)
-                    if (data?.accepted !== true) {
+                    if (data?.accepted !== true || data?.status !== 'accepted' || data.runId !== runId ||
+                        data.action !== action || typeof data.requestId !== 'string' || !data.requestId) {
                         return { error: { status: 'NOT_ACCEPTED', message: '任务操作未获确认，请查看最新状态。' } }
                     }
                     return { data }

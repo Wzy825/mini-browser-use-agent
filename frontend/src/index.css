@@ -301,6 +301,18 @@ h3 {
   background-color: #fbe7e3;
 }
 
+.status-dot--canceled,
+.status-badge--canceled
+{
+  --status-color: #79838f;
+}
+
+.status-badge--canceled
+{
+  color: #4b5563;
+  background-color: #eef0f2;
+}
+
 /* 加载和错误提示 */
 .page-message {
   padding: 48px 32px;

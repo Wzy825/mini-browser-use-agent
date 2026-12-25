@@ -6,57 +6,19 @@ import { approvalFields, approvalMessages } from '../mocks/approvals'
 import { Link, useParams } from 'react-router-dom'
 import RunStatusBadge from '../components/RunStatusBadge'
 import { POLLING_STATUSES } from '../constants/runStatus'
+import { isTerminalRun } from '../constants/runControl'
 import './RunDetailPage.css'
-import { runsApi, useGetRunQuery, useSubmitRunActionMutation } from '../api/runsApi'
-import {Button, Space, Divider} from 'antd'
+import { runsApi, useGetRunQuery } from '../api/runsApi'
+import { Button, Space, Divider, Modal } from 'antd'
 import { Pause, Square, Play, Hand, Undo2} from 'lucide-react'
 
-function RunToggleButton({ runId, status, stale }) {
-  const [submitAction, { isLoading, isSuccess, error }] = useSubmitRunActionMutation()
-  const [delayed, setDelayed] = useState(false)
-  const isPaused = status === 'paused'
-  const label = isPaused ? '恢复' : '暂停'
-
-  // 请求成功只表示已受理。等轮询确认状态变化后，父组件会重置按钮。
-  const waiting = isLoading || isSuccess
-  const canToggle = !stale && !waiting && (status === 'running' || isPaused)
-
-  useEffect(() => {
-    if (!isSuccess) return
-    const timer = setTimeout(() => setDelayed(true), 15000)
-    return () => clearTimeout(timer)
-  }, [isSuccess])
-
-  function handleToggle() {
-    if (!canToggle) return
-    submitAction({ runId, action: isPaused ? 'resume' : 'pause' })
-  }
-
-  return (
-    <div>
-      <Button
-        shape="round"
-        disabled={!canToggle}
-        loading={waiting}
-        onClick={handleToggle}
-        icon={isPaused
-          ? <Play size={16} fill="currentColor" />
-          : <Pause size={16} fill="currentColor" />}
-      >
-        {waiting ? `${label}中…` : label}
-      </Button>
-      {error && <p role="alert" className="inline-error">{error.message || '操作失败，请稍后重试'}</p>}
-      {delayed && <p role="status">已受理，仍在等待状态更新。可刷新页面核对。</p>}
-    </div>
-  )
-}
-
+const actionLabels = { pause: '暂停', resume: '恢复', stop: '停止', takeover: '接管', release: '归还控制权', approve: '批准', reject: '拒绝' }
 export default function RunDetailPage() {
   const { runId } = useParams()
 
   // 只读缓存来决定轮询间隔，这个 Hook 本身不会发请求。
   const { currentData, error: queryError } = runsApi.endpoints.getRun.useQueryState(runId)
-  const shouldPoll = POLLING_STATUSES.includes(currentData?.status)
+  const shouldPoll = POLLING_STATUSES.includes(currentData?.status) && !isTerminalRun(currentData)
     && queryError?.status !== 404
 
   // 首次进入立即查询。任务结束后间隔变为 0，离开详情页时自动取消订阅。
@@ -77,6 +39,7 @@ export default function RunDetailPage() {
   const realControl = !isMockRun && previewExample === 'current'
   const takeover = useTakeover({runId, run, refetch, enabled: realControl, stale: Boolean(error)})
   const [isControlling, setIsControlling] = useState(false)
+  const [stopTarget, setStopTarget] = useState(null)
   //切换人工接管状态
   function handleToggleControl() {
     setIsControlling(prev => !prev)
@@ -109,7 +72,12 @@ export default function RunDetailPage() {
   // Agent 受阻不代表浏览器启动失败。
   const blocked = run.status === 'blocked'
   const reason = run.error?.message || (typeof run.error === 'string' && run.error)
-  const blockedReason = reason && reason !== 'blocked'
+  const waitingHuman = blocked && run.waitReason === 'human'
+  const waitingApproval = blocked && run.waitReason === 'approval'
+  const terminal = isTerminalRun(run)
+  const blockedReason = waitingHuman ? 'Agent 正在等待人工协助，请接管浏览器后再继续。'
+    : waitingApproval ? run.approval?.description || 'Agent 正在等待审批，审批功能尚未对接。'
+    : reason && reason !== 'blocked'
     ? reason
     : run.result?.outputs?.at(-1)?.summary || '任务执行受阻，请查看执行步骤。'
   let previewError = blocked ? null : run.error
@@ -138,6 +106,15 @@ export default function RunDetailPage() {
           更新失败，当前显示上次查询的结果。{error.message}
         </p>
       )}
+      <Modal open={stopTarget === runId} title="停止任务" okText="停止" cancelText="取消"
+        okButtonProps={{ danger: true, disabled: !takeover.canStop }}
+        onCancel={() => setStopTarget(null)} onOk={() => {
+          if (!takeover.canStop) return
+          setStopTarget(null)
+          takeover.ordinary('stop')
+        }}>
+        <p>停止执行后任务和历史步骤仍保留，无法继续当前任务。确定停止？</p>
+      </Modal>
       <Link className="breadcrumb" to="/runs">← 任务 / 任务详情</Link>
       <header className="run-heading">
 
@@ -146,7 +123,7 @@ export default function RunDetailPage() {
 
           <h1>Mini Browser Use Agent</h1>
 
-          <RunStatusBadge status={run.status} />
+          <RunStatusBadge status={run.status} waitReason={run.waitReason} />
 
           {/* 垂直分割线 */}
           <Divider orientation="vertical" />
@@ -159,46 +136,48 @@ export default function RunDetailPage() {
         {/* 右侧：任务操作按钮 */}
         <Space size={16}>
 
-          {/* 切换任务或状态变化时，仅重置按钮，不打断浏览器预览。 */}
-          <RunToggleButton
-            key={`${runId}:${run.status}`}
-            runId={runId}
-            status={run.status}
-            stale={Boolean(error) || takeover.busy || takeover.controlling || run.controlOwner === 'human'}
-          />
-
-          <Button
-            shape="round"
-            disabled
+          <Button shape="round"
+            disabled={run.status === 'paused' ? !takeover.canResumeOrdinary : !takeover.canPause}
+            loading={['pausing', 'resuming'].includes(takeover.phase) ||
+              ['pause', 'resume'].includes(run.pendingAction)}
+            icon={run.status === 'paused' ? <Play size={16} fill="currentColor" /> : <Pause size={16} fill="currentColor" />}
+            onClick={() => takeover.ordinary(run.status === 'paused' ? 'resume' : 'pause')}>
+            {run.status === 'paused' ? '恢复' : '暂停'}
+          </Button>
+          <Button shape="round" disabled={!takeover.canStop}
+            loading={takeover.phase === 'stopping' || run.pendingAction === 'stop'}
             icon={<Square size={14} fill="currentColor" />}
-          >
+            onClick={() => setStopTarget(runId)}>
             停止
           </Button>
-
         </Space>
 
 </header>
+      {run.pendingAction && <p role="status">已受理{actionLabels[run.pendingAction] || run.pendingAction}请求，等待 Agent 确认…</p>}
+      {takeover.controlError && <p role="alert" className="inline-error">{takeover.controlError}</p>}
 
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">
         <BrowserPreview
           //传递人工接管状态
-          isControlling={realControl ? takeover.controlling : import.meta.env.DEV && isControlling}
+          isControlling={realControl ? takeover.controlling : import.meta.env.DEV && isControlling && !takeover.busy && (previewExample !== 'current' || !terminal)}
           simulateControl={!realControl && import.meta.env.DEV}
           onControlChannel={realControl ? takeover.setChannel : undefined}
           onControlError={realControl ? takeover.setControlError : undefined}
+          releaseOnClose={realControl}
           key={JSON.stringify([runId, previewExample])}
           session={previewSession}
           error={previewError}
           blockedReason={blocked && previewExample === 'current' ? blockedReason : undefined}
           runStatus={previewExample === 'current' ? run.status : undefined}
+          waitReason={previewExample === 'current' ? run.waitReason : undefined}
           onDisconnect={previewExample === 'current' && !isMockRun ? refetch : undefined}
           address={previewExample === 'current' ? run.startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
           {realControl && (
             <section aria-label="人工接管">
               <Button type={takeover.controlling ? 'default' : 'primary'}
-                size="large" block loading={takeover.busy}
+                size="large" block loading={['taking', 'releasing'].includes(takeover.phase) || ['takeover', 'release'].includes(run.pendingAction)}
                 disabled={!takeover.canTake && !takeover.canRelease}
                 icon={takeover.controlling ? <Undo2 /> : <Hand />}
                 onClick={takeover.canRelease ? takeover.release : takeover.take}>
@@ -206,7 +185,6 @@ export default function RunDetailPage() {
               </Button>
               {takeover.controlling && <p role="status">你已接管浏览器，点击左侧实时画面后操作键鼠。</p>}
               {takeover.canResume && <Button block onClick={takeover.resume}>继续执行（不接管）</Button>}
-              {takeover.controlError && <p role="alert" className="inline-error">{takeover.controlError}</p>}
             </section>
           )}
           {/*开发阶段模拟人工接管 */}
@@ -214,6 +192,7 @@ export default function RunDetailPage() {
             <Button
               type={isControlling ? 'default' : 'primary'}
               icon={isControlling ? <Undo2 /> : <Hand />}
+              disabled={takeover.busy || (previewExample === 'current' && terminal)}
               onClick={handleToggleControl}
               size="large"
               block
@@ -250,7 +229,7 @@ export default function RunDetailPage() {
         <label htmlFor="preview-example">联调样例 · 预览状态</label>
         <select
           id="preview-example"
-          disabled={takeover.busy || takeover.controlling}
+          disabled={takeover.busy || takeover.controlling || takeover.canRelease}
           value={previewExample}
           onChange={(event) => setPreviewExample(event.target.value)}
         >

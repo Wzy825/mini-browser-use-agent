@@ -165,7 +165,7 @@ export default function RunList({ onCreate }) {
                 <td>{run.workflowName || '—'}</td>
                 <td>{run.creatorName ? `${run.creatorName}（示例）` : '—'}</td>
                 <td>{run.durationText || '—'}</td>
-                <td className="muted">{{ succeeded: '成功', failed: '执行异常' }[run.status] || '—'}</td>
+                <td className="muted">{{ succeeded: '成功', failed: '执行异常', canceled: '已停止' }[run.status] || '—'}</td>
                 <td>
                   <div className="task-row-actions">
                     <Link className="table-link" to={`/runs/${encodeURIComponent(run.runId)}`}>查看</Link>

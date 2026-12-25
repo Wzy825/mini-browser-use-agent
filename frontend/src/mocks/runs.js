@@ -1,4 +1,5 @@
 import { sampleRuns } from './sampleRuns.js'
+import { allowsRunAction } from '../constants/runControl.js'
 
 const STORAGE_KEY = 'mini-browser-use-agent:mock-runs'
 
@@ -13,7 +14,7 @@ function saveRuns(runs) {
 }
 
 //调用方式与真实请求一致，即使这里没有网络请求
-export async function createRun({ goal, startUrl }, mockSettings) {
+export async function createRun({ goal, startUrl = '', expectedTitle, confirmSensitive = false }, mockSettings) {
   const runs = readRuns()
 
   const runId = `mock_${crypto.randomUUID()}`
@@ -23,6 +24,8 @@ export async function createRun({ goal, startUrl }, mockSettings) {
     // 本地展示元数据，不代表真实接口增加了这些响应字段。
     goal,
     startUrl,
+    expectedTitle,
+    confirmSensitive,
     mockSettings,
     createdAt: new Date().toISOString(),
     status: 'pending',
@@ -97,35 +100,24 @@ export async function deleteRun(runId) {
   saveRuns(runs)
 }
 
-// 模拟暂停和恢复。任务不存在时，沿用 getRun 的 404 错误。
+// 模拟任务控制；保持历史步骤，仅更新任务状态。真实人工接管仍须经独立租约。
 export async function submitRunAction(runId, action) {
   const run = await getRun(runId)
-  let nextStatus
-
-  if (action === 'pause' && run.status === 'running') {
-    nextStatus = 'paused'
-  } else if (action === 'resume' && run.status === 'paused') {
-    nextStatus = 'running'
-  } else {
-    // 重复暂停、恢复已结束的任务等操作都不应改变任务状态。
+  if (!['pause', 'resume', 'stop'].includes(action) || !allowsRunAction(run, action)) {
     const error = new Error('当前任务状态不允许此操作')
     error.response = {
       status: 409,
       data: {
-        error: {
-          code: 'INVALID_RUN_STATE',
-          message: error.message,
-        },
+        error: { code: 'INVALID_RUN_STATE', message: error.message },
       },
     }
     throw error
   }
-
-  // 只更新状态，保留原任务的执行步骤和浏览器会话。
+  const status = { pause: 'paused', resume: 'running', stop: 'canceled' }[action]
   const runs = readRuns()
-  runs[runId] = { ...run, status: nextStatus }
+  runs[runId] = { ...run, status, waitReason: null, pendingAction: null,
+    controlOwner: status === 'running' ? 'agent' : 'none', canControl: false }
   saveRuns(runs)
 
-  // 与真实接口保持一致，操作后的状态由详情轮询获取。
-  return { runId, action, accepted: true }
+  return { runId, action, requestId: crypto.randomUUID(), accepted: true, status: 'accepted' }
 }
