@@ -61,6 +61,19 @@ func createTable(ctx context.Context, db *sql.DB) error {
 		deleted_at TEXT
 	);
 
+	-- 终态会覆盖 updated_at，领取时在同一事务保留起点，不回填旧任务。
+	CREATE TABLE IF NOT EXISTS run_execution_starts (
+		run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
+		started_at TEXT NOT NULL
+	);
+	CREATE TRIGGER IF NOT EXISTS record_execution_start
+	AFTER UPDATE OF status ON runs
+	WHEN OLD.status='pending' AND NEW.status='running'
+	BEGIN
+		INSERT INTO run_execution_starts(run_id, started_at) VALUES(NEW.run_id, NEW.updated_at)
+		ON CONFLICT(run_id) DO NOTHING;
+	END;
+
 	CREATE TABLE IF NOT EXISTS run_steps (
 		run_id TEXT NOT NULL,
 		step INTEGER NOT NULL,

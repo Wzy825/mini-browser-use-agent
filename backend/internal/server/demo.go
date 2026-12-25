@@ -15,6 +15,18 @@ type runQueries struct {
 	recordings map[string]evaluation.Recording
 }
 
+func (q runQueries) HistoryItems() []evaluation.HistoryItem {
+	items := make([]evaluation.HistoryItem, 0, len(q.runs))
+	for _, c := range q.runs {
+		var last evaluation.StepEvent
+		if steps := evaluation.StepsForRun(q.events, c.RunID); len(steps) > 0 {
+			last = steps[len(steps)-1]
+		}
+		items = append(items, c.HistoryItem(last))
+	}
+	return items
+}
+
 func (q runQueries) Snapshot(id string) (evaluation.RunSnapshot, bool) {
 	for _, run := range q.runs {
 		if run.RunID == id {

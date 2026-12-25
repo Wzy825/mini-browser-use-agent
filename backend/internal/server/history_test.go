@@ -187,6 +187,17 @@ func testHistory(t *testing.T, live bool) {
 	must(err)
 	repo = runs.NewSQLiteRunRepository(db)
 	h = NewRouter(Deps{Runs: runs.NewRunHandler(runs.NewRunService(repo)), History: repo})
+	var overview evaluation.Overview
+	getJSON(t, h, "/api/evaluations", 200, &overview)
+	category := "点击超时"
+	if live {
+		category = "元素未找到"
+	}
+	if len(overview.Items) != 4 || overview.Finished != 4 || overview.Succeeded != 3 ||
+		overview.Evaluated != 3 || overview.Passed != 1 || overview.Timed != 4 ||
+		overview.Categories[category] != 1 || overview.Categories["标题不符"] != 1 {
+		t.Fatalf("overview does not match browser results: %+v", overview)
+	}
 	for i, id := range ids {
 		var d runs.GetRunResponse
 		getJSON(t, h, "/runs/"+id, 200, &d)

@@ -18,7 +18,12 @@ type TitleCase struct {
 // Verdict 表示一条任务的评测结论。
 type Verdict struct {
 	TitleCase
-	Passed     bool             `json:"passed"`
+	Passed bool `json:"passed"`
+	FailureDetail
+}
+
+// FailureDetail 也适用于未设置预期标题的执行失败，不代表评测结论。
+type FailureDetail struct {
 	FailedStep int              `json:"failed_step,omitempty"`
 	Reason     string           `json:"reason,omitempty"`
 	Evidence   *FailureEvidence `json:"evidence,omitempty"`
@@ -71,7 +76,7 @@ func (run RunSnapshot) JudgeTitle() (Verdict, error) {
 
 	switch c.Status {
 	case "succeeded":
-		v.Passed = c.Actual == c.Expected
+		v.Passed = c.passed()
 
 		if !v.Passed {
 			v.Reason = fmt.Sprintf(
@@ -82,32 +87,7 @@ func (run RunSnapshot) JudgeTitle() (Verdict, error) {
 		}
 
 	case "failed":
-		v.Reason = "执行失败，未提供具体原因"
-
-		steps := StepsForRun(run.Steps, c.RunID)
-
-		if len(steps) == 0 ||
-			steps[len(steps)-1].Status != "failed" {
-			if run.Failure != "" {
-				v.Reason = run.Failure
-			}
-			return v, nil
-		}
-
-		last := steps[len(steps)-1]
-
-		v.FailedStep = last.StepNo
-		v.Evidence = run.failureEvidence(last)
-
-		if last.Error != nil {
-			reason := strings.TrimSpace(
-				last.Error.Code + " " + last.Error.Message,
-			)
-
-			if reason != "" {
-				v.Reason = reason
-			}
-		}
+		v.FailureDetail = run.ExecutionFailure()
 
 	default:
 		return Verdict{}, fmt.Errorf(
@@ -118,6 +98,32 @@ func (run RunSnapshot) JudgeTitle() (Verdict, error) {
 	}
 
 	return v, nil
+}
+
+func (c TitleCase) passed() bool {
+	return c.Status == "succeeded" && c.Actual == c.Expected
+}
+
+func (run RunSnapshot) ExecutionFailure() FailureDetail {
+	d := FailureDetail{Reason: run.Failure}
+	if d.Reason == "" {
+		d.Reason = "执行失败，未提供具体原因"
+		if run.Status == "blocked" {
+			d.Reason = "执行受阻，未提供具体原因"
+		}
+	}
+	steps := StepsForRun(run.Steps, run.RunID)
+	if len(steps) == 0 || steps[len(steps)-1].Status != "failed" {
+		return d
+	}
+	last := steps[len(steps)-1]
+	d.FailedStep, d.Evidence = last.StepNo, run.failureEvidence(last)
+	if last.Error != nil {
+		if reason := strings.TrimSpace(last.Error.Code + " " + last.Error.Message); reason != "" {
+			d.Reason = reason
+		}
+	}
+	return d
 }
 
 // Summary 保存一批任务的评测结果。

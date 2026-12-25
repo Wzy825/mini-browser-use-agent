@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"minibrowser/backend/internal/evaluation"
 	"minibrowser/backend/internal/runs"
@@ -15,17 +14,33 @@ import (
 
 type runSource interface {
 	Snapshot(runID string) (evaluation.RunSnapshot, bool)
+	HistoryItems() []evaluation.HistoryItem
 }
 
 type runLookup func(context.Context, string) (evaluation.RunSnapshot, error)
+type historyLookup func(context.Context) ([]evaluation.HistoryItem, error)
 
-func memoryLookup(source runSource) runLookup {
+func memoryLookup(source runSource) (runLookup, historyLookup) {
 	return func(_ context.Context, id string) (evaluation.RunSnapshot, error) {
-		run, ok := source.Snapshot(id)
-		if !ok {
-			return run, runs.ErrRunNotFound
+			run, ok := source.Snapshot(id)
+			if !ok {
+				return run, runs.ErrRunNotFound
+			}
+			return run, nil
+		}, func(context.Context) ([]evaluation.HistoryItem, error) {
+			return source.HistoryItems(), nil
 		}
-		return run, nil
+}
+
+func overview(history historyLookup) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		items, err := history(r.Context())
+		if err != nil {
+			writeHistoryError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		writeJSON(w, http.StatusOK, evaluation.Summarize(items))
 	}
 }
 
@@ -92,15 +107,12 @@ func replay(w http.ResponseWriter, r *http.Request, run evaluation.RunSnapshot) 
 }
 
 func evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot) {
-	switch {
-	case run.Status != "succeeded" && run.Status != "failed":
-		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "当前状态暂不能评测")
-		return
-	case strings.TrimSpace(run.Expected) == "":
-		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "创建任务时未设置预期标题 expectedTitle")
-		return
-	case run.Status == "succeeded" && strings.TrimSpace(run.Actual) == "":
-		writeError(w, http.StatusConflict, "EVALUATION_UNAVAILABLE", "没有可核对的页面标题")
+	if reason := run.UnavailableReason(); reason != "" {
+		body := map[string]any{"code": "EVALUATION_UNAVAILABLE", "message": reason, "run_id": run.RunID, "status": run.Status}
+		if run.Status == "failed" || run.Status == "blocked" {
+			body["failure"] = run.ExecutionFailure()
+		}
+		writeJSON(w, http.StatusConflict, body)
 		return
 	}
 	verdict, err := run.JudgeTitle()
