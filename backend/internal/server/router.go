@@ -45,7 +45,7 @@ func newRouter(source runSource) *gin.Engine {
 	return routerWithLookup(memoryLookup(source))
 }
 
-func routerWithLookup(source runLookup) *gin.Engine {
+func routerWithLookup(source runLookup, history historyLookup) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode) // 等 main.go 统一设置后，这行可删
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
@@ -56,6 +56,7 @@ func routerWithLookup(source runLookup) *gin.Engine {
 	})
 
 	methods := []string{http.MethodGet, http.MethodHead}
+	r.Match(methods, "/api/evaluations", adapt(overview(history)))
 	group := r.Group("/api/runs/:runId")
 	group.Match(methods, "/timeline", adapt(withRun(source, timeline)))
 	group.Match(methods, "/artifacts", adapt(withRun(source, listArtifacts)))
@@ -74,15 +75,17 @@ func NewRouter(deps ...Deps) *gin.Engine {
 		d = deps[0]
 	}
 	var lookup runLookup
+	var history historyLookup
 	if d.History != nil {
 		lookup = d.History.EvaluationSnapshot
+		history = d.History.EvaluationHistory
 	} else {
 		if d.Evaluations == nil {
 			d.Evaluations = &evaluation.RunStore{}
 		}
-		lookup = memoryLookup(d.Evaluations)
+		lookup, history = memoryLookup(d.Evaluations)
 	}
-	r := routerWithLookup(lookup)
+	r := routerWithLookup(lookup, history)
 
 	// Agent 执行路由
 	if d.Runs != nil {

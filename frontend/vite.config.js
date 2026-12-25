@@ -9,6 +9,10 @@ export default defineConfig({
   server: {
     proxy: {
       // 测评接口保留 /api，普通任务详情仍由下方的通用规则移除前缀。
+      '/api/evaluations': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+      },
       '^/api/runs/[^/]+/(timeline|artifacts(/screenshots/[0-9]+)?|replay|evaluation)([?]|$)': {
         target: 'http://127.0.0.1:8080',
         changeOrigin: true,

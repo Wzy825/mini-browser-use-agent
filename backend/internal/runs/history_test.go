@@ -35,6 +35,11 @@ func TestHistoryUpgradeAndAssets(t *testing.T) {
 	db, err := OpenSQLite(path)
 	must(err)
 	repo := NewSQLiteRunRepository(db)
+	items, err := repo.EvaluationHistory(ctx)
+	must(err)
+	if len(items) != 1 || items[0].RunID != "old" || items[0].DurationMS != nil || items[0].Passed != nil {
+		t.Fatal(items)
+	}
 	v, err := repo.EvaluationSnapshot(ctx, "old")
 	must(err)
 	if len(v.Steps) != 1 || v.Steps[0].Observation != "legacy" || v.Actual != "" {

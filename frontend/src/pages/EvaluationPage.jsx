@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Alert, Button, Descriptions, Empty, Input, InputNumber, Table, Tabs, Tag } from 'antd'
+import { ArrowLeft } from 'lucide-react'
+import EvaluationOverview, { ExecutionStatus } from './EvaluationOverview'
 import { useGetRunReportQuery } from '../api/evaluation'
 import './EvaluationPage.css'
 
@@ -24,23 +26,27 @@ function ScreenshotLink({ href, step }) {
   )
 }
 
-function Verdict({ report }) {
+function Verdict({ report, onLocate }) {
   const screenshot = screenshotUrl(report.run_id, report.failed_step, report.evidence?.screenshot)
   return (
     <Descriptions bordered column={1} size="small">
       <Descriptions.Item label="执行状态">
-        {({ succeeded: '执行成功', failed: '执行失败' })[report.status] || report.status}
+        <ExecutionStatus status={report.status} />
       </Descriptions.Item>
       <Descriptions.Item label="测评结论">
-        <Tag color={report.passed ? 'green' : 'red'}>{report.passed ? '通过' : '未通过'}</Tag>
+        {report.passed === null ? <><Tag>未评测</Tag>{report.unavailable}</> :
+          <Tag color={report.passed ? 'green' : 'red'}>{report.passed ? '通过' : '未通过'}</Tag>}
       </Descriptions.Item>
-      <Descriptions.Item label="预期标题">{report.expected || '—'}</Descriptions.Item>
-      <Descriptions.Item label="实际标题">{report.actual || '—'}</Descriptions.Item>
+      {report.passed !== null && <Descriptions.Item label="预期标题">{report.expected || '—'}</Descriptions.Item>}
+      {report.passed !== null && <Descriptions.Item label="实际标题">{report.actual || '—'}</Descriptions.Item>}
       {report.reason && <Descriptions.Item label="原因">{report.reason}</Descriptions.Item>}
-      {report.failed_step && <Descriptions.Item label="失败步骤">{report.failed_step}</Descriptions.Item>}
-      {screenshot && (
+      {report.failed_step && <Descriptions.Item label="失败步骤">
+        第 {report.failed_step} 步　{report.evidence?.action}
+        <Button type="link" onClick={() => onLocate(report.failed_step)}>定位到时间线</Button>
+      </Descriptions.Item>}
+      {report.failed_step && (
         <Descriptions.Item label="失败现场">
-          <ScreenshotLink href={screenshot} step={report.failed_step} />
+          {screenshot ? <ScreenshotLink href={screenshot} step={report.failed_step} /> : '暂无可查看的截图'}
         </Descriptions.Item>
       )}
     </Descriptions>
@@ -50,6 +56,7 @@ function Verdict({ report }) {
 function Report({ runId }) {
   const [section, setSection] = useState('evaluation')
   const [step, setStep] = useState(null)
+  const [target, setTarget] = useState(null)
   // 回放接口必须传真实步号，避免默认假设每个任务都有第 1 步。
   const { currentData: report, error, isFetching, refetch } = useGetRunReportQuery({
     runId, section, step: section === 'replay' ? step : undefined,
@@ -58,6 +65,7 @@ function Report({ runId }) {
     refetchOnMountOrArgChange: true,
   })
 
+  const targetIndex = report?.steps?.findIndex(row => row.step_no === target) ?? -1
   const columns = [
     { title: '步骤', dataIndex: 'step_no', width: 72 },
     { title: '时间', dataIndex: 'occurred_at', render: value => new Date(value).toLocaleString() },
@@ -86,9 +94,12 @@ function Report({ runId }) {
       {isFetching && !report && <p role="status">正在查询…</p>}
       {error && <Alert type={error.status === 409 ? 'info' : 'error'}
         title={[error.status, error.code, error.message].filter(Boolean).join(' · ')} />}
-      {report && !error && section === 'evaluation' && <Verdict report={report} />}
+      {report && !error && section === 'evaluation' && <Verdict report={report}
+        onLocate={n => { setTarget(n); setSection('timeline') }} />}
       {report && !error && section === 'timeline' && (
-        <Table rowKey="step_no" dataSource={report.steps} columns={columns} scroll={{ x: 850 }}
+        <Table key={targetIndex} rowKey="step_no" dataSource={report.steps} columns={columns} scroll={{ x: 850 }}
+          pagination={{ defaultCurrent: targetIndex < 0 ? 1 : Math.floor(targetIndex / 10) + 1, pageSize: 10, showSizeChanger: false }}
+          rowClassName={row => row.step_no === target ? 'eval-failed-step' : ''}
           locale={{ emptyText: '暂无执行步骤' }} size="small" />
       )}
       {report && !error && section === 'artifacts' && (
@@ -120,13 +131,24 @@ function Report({ runId }) {
 export default function EvaluationPage() {
   const [params, setParams] = useSearchParams()
   const runId = params.get('runId')?.trim() || ''
+  function openRun(value) {
+    const next = new URLSearchParams(params)
+    if (value.trim()) next.set('runId', value.trim())
+    else next.delete('runId')
+    setParams(next)
+    window.scrollTo(0, 0)
+  }
   return (
     <main className="evaluation-page">
-      <h1>测评中心</h1>
-      <Input.Search key={`search-${runId}`} defaultValue={runId} allowClear enterButton="查询"
-        aria-label="运行编号" placeholder="输入运行编号 runId"
-        onSearch={value => setParams(value.trim() ? { runId: value.trim() } : {})} />
-      {runId ? <Report key={`report-${runId}`} runId={runId} /> : <Empty description="输入运行编号查询测评记录" />}
+      <div className="eval-heading">
+        <h1>测评中心</h1>
+        <Input.Search key={`search-${runId}`} defaultValue={runId} allowClear enterButton="查询"
+          aria-label="运行编号" placeholder="输入运行编号查看详情" onSearch={openRun} />
+      </div>
+      {runId ? <>
+        <Button className="eval-back" icon={<ArrowLeft size={16} />} onClick={() => openRun('')}>返回测评历史</Button>
+        <Report key={runId} runId={runId} />
+      </> : <EvaluationOverview />}
     </main>
   )
 }
