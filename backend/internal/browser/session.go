@@ -26,15 +26,15 @@ type Session struct {
 	Created  time.Time
 	Viewport Viewport
 
-	mu        sync.RWMutex
-	state     string // running / starting / stopped / failed（常量在 contract.go）
-	reason    string // failed / stopped 的原因
-	lastTouch time.Time
-
-	chrome  *Chrome
-	cdp     *cdp.Client
-	pageID  string // 首屏 targetId
-	pageSID string // 首屏 sessionId（Page/Runtime/Input 都用它）
+	mu          sync.RWMutex
+	state       string // running / starting / stopped / failed（常量在 contract.go）
+	reason      string // failed / stopped 的原因
+	lastTouch   time.Time
+	maxLifetime time.Duration // 会话硬上限（来自 timeout_minutes）；0=不设
+	chrome      *Chrome
+	cdp         *cdp.Client
+	pageID      string // 首屏 targetId
+	pageSID     string // 首屏 sessionId（Page/Runtime/Input 都用它）
 
 	stopOnce  sync.Once
 	obsMu     sync.Mutex
@@ -60,14 +60,22 @@ type Session struct {
 	profileSaved bool
 	userDataDir  string
 	visitedSites map[string]bool
+	// 产物 / 录像
+	runID     string
+	recMu     sync.Mutex
+	recStart  time.Time
+	recFrames [][]byte
+	recStop   chan struct{}
+	recDone   chan struct{}
+	recResult *SessionRecording
 }
-
 type SessionOptions struct {
-	Viewport    Viewport
-	StartURL    string
-	Headful     bool
-	UserDataDir string
-	ProfileID   string
+	Viewport       Viewport
+	StartURL       string
+	Headful        bool
+	UserDataDir    string
+	ProfileID      string
+	TimeoutMinutes int // 会话最长存活（分钟）
 }
 
 // NewSession 建会话：起浏览器 → 连 CDP → 拿首屏 → 定视口。
@@ -82,6 +90,9 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	}
 	s.profileID = opts.ProfileID
 	s.userDataDir = opts.UserDataDir
+	if opts.TimeoutMinutes > 0 {
+		s.maxLifetime = time.Duration(opts.TimeoutMinutes) * time.Minute
+	}
 	startCtx, cancel := context.WithTimeout(ctx, SessionStartBudget)
 	defer cancel()
 
@@ -113,6 +124,12 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		return nil, NewCodeError(ErrSessionNotReady, "初始化首屏失败")
 	}
 	s.pageID, s.pageSID = pageID, pageSID
+	// 产物：下载落到持久目录
+	if err := s.setupDownloads(startCtx); err != nil {
+		s.Stop("初始化下载目录失败")
+		s.fail(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
+		return nil, NewCodeError(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
+	}
 	// 主帧 id：Network 事件只认"当前导航的主文档"请求
 	var ft struct {
 		FrameTree struct {
@@ -253,6 +270,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	s.state = SessionRunning
 	s.lastTouch = time.Now()
 	s.mu.Unlock()
+	s.startRecording()
 	return s, nil
 }
 
@@ -262,6 +280,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 // 再等进程退出，超时才 kill，最后关 CDP。
 func (s *Session) Stop(reason string) {
 	s.stopOnce.Do(func() {
+		s.stopRecording()
 		if s.cdp != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), SessionStopBudget)
 			// Browser.close 的响应通常等不到（进程先退），失败忽略
@@ -352,6 +371,23 @@ func (s *Session) CaptureScreenshot(ctx context.Context) ([]byte, error) {
 	return result.Data, err
 }
 
+// BindRun 记住这台会话服务的 run（产物/录像归属用）。
+func (s *Session) BindRun(runID string) {
+	s.mu.Lock()
+	s.runID = runID
+	s.mu.Unlock()
+}
+
+func (s *Session) RunID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.runID
+}
+func (s *Session) MaxLifetime() time.Duration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.maxLifetime
+}
 func (s *Session) PageSession() string { return s.pageSID }
 func (s *Session) PageTarget() string  { return s.pageID }
 func (s *Session) CDP() *cdp.Client    { return s.cdp }

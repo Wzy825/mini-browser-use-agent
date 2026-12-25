@@ -97,6 +97,13 @@ func main() {
 	// 8. 初始化 Browser Session Manager
 	mgr := browser.NewManager(browser.SessionIdleTTL)
 	mgr.Start(signalCtx)
+	mgr.SetRunLookup(func(ctx context.Context, runID string) (string, bool) {
+		run, err := repo.GetByID(ctx, runID)
+		if err != nil {
+			return "", false
+		}
+		return string(run.Status), true
+	})
 	profileStore, err := browser.NewFileProfileStore(filepath.Dir(dbPath), mgr.ProfileInUse)
 	if err != nil {
 		log.Fatalf("init profile store: %v", err)

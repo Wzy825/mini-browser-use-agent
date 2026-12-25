@@ -94,7 +94,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 		r.POST("/runs", d.Runs.CreateRun)
 		r.GET("/runs", d.Runs.ListRuns)
 		r.GET("/runs/:runId", d.Runs.GetRun)
-		r.DELETE("/runs/:runId",d.Runs.DeleteRun)
+		r.DELETE("/runs/:runId", d.Runs.DeleteRun)
 	} else {
 		r.POST("/runs", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
@@ -105,7 +105,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 		r.GET("/runs/:runId", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
 		})
-		r.DELETE("/runs/:runId",func(c *gin.Context) {
+		r.DELETE("/runs/:runId", func(c *gin.Context) {
 			notImplemented(c, "Agent Run")
 		})
 	}
@@ -120,6 +120,10 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	steps := r.Group("/api/v1/sessions/:id")
 	if d.History != nil {
 		r.Match([]string{http.MethodGet, http.MethodHead}, "/api/runs/:runId/artifacts/screenshots/:step", d.handleScreenshot)
+		for _, kind := range []string{"downloads", "files", "recordings"} {
+			r.Match([]string{http.MethodGet, http.MethodHead},
+				"/api/runs/:runId/artifacts/"+kind+"/:sid/:name", d.handleArtifactFile)
+		}
 		if d.CaptureFailures {
 			steps.Use(exclusiveStep())
 		}

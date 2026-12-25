@@ -23,18 +23,33 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 		SessionID: s.ID,
 		StepNo:    req.StepNo,
 	}
+	before := s.snapshotDownloads()
 
+	var out ActResp
+	var err error
 	switch req.Action.Type {
 	case ActionOpen:
-		return s.actOpen(ctx, resp, req.Action)
+		out, err = s.actOpen(ctx, resp, req.Action)
 	case ActionClick:
-		return s.actClick(ctx, resp, req.Action)
+		out, err = s.actClick(ctx, resp, req.Action)
 	case ActionType:
-		return s.actType(ctx, resp, req.Action)
+		out, err = s.actType(ctx, resp, req.Action)
 	default:
 		return ActResp{}, NewCodeError(ErrInvalidInput,
 			"当前只支持 open / click / type,收到: "+req.Action.Type)
 	}
+	if err != nil {
+		return out, err
+	}
+	// 下载产物（先于截图，避免把截图误认成下载）
+	if refs := s.collectDownloads(req.RunID, req.StepNo, before); len(refs) > 0 {
+		out.Artifacts = append(out.Artifacts, refs...)
+	}
+	// 成功动作的步骤截图（失败截图仍走 CaptureFailures/SQLite）
+	if out.Status == ActOK {
+		s.addStepScreenshot(ctx, req.RunID, req.StepNo, &out)
+	}
+	return out, nil
 }
 
 // resolveElement 把会话内编号查成 backendNodeId；过期 → stale，没见过 → not_found。
