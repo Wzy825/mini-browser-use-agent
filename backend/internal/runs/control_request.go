@@ -129,6 +129,9 @@ func readControlDetail(ctx context.Context, tx *sql.Tx, run *Run) error {
 	}
 	if kind != nil && *kind == "takeover" {
 		run.ControlOwner = "human"
+
+		run.CanControl = run.Status == RunStatusPaused &&
+			run.PendingAction == nil
 	}
 	if approval != nil && action != nil && description != nil {
 		run.Approval = &Approval{*approval, *action, *description, "pending"}
