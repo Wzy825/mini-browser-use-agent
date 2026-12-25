@@ -49,10 +49,14 @@ func (s *RunService) CreateRun(
 		return nil, ErrInvalidGoal
 	}
 
-	parsedURL, err := url.ParseRequestURI(req.StartURL)
-	if err != nil || parsedURL.Host == "" ||
-		(parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		return nil, ErrInvalidStartURL
+	req.StartURL = strings.TrimSpace(req.StartURL)
+
+	if req.StartURL != "" {
+		parsedURL, err := url.ParseRequestURI(req.StartURL)
+		if err != nil || parsedURL.Host == "" ||
+			(parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+			return nil, ErrInvalidStartURL
+		}
 	}
 
 	// 2. 生成 RunID
@@ -70,6 +74,7 @@ func (s *RunService) CreateRun(
 
 	// 3. 初始化 Run
 	run := &Run{
+		ControlDetail: ControlDetail{WorkflowID: req.WorkflowID, ProfileID: req.ProfileID, ConfirmSensitive: req.ConfirmSensitive},
 		ExpectedTitle: strings.TrimSpace(req.ExpectedTitle),
 		RunID:         runID,
 		Goal:          req.Goal,
@@ -81,11 +86,13 @@ func (s *RunService) CreateRun(
 	}
 	// 6. 构造发送给 Python 的请求
 	request := agent.AgentExecuteRequest{
-		MessageID: messageID,
-		RunID:     runID,
-		Goal:      req.Goal,
-		StartURL:  req.StartURL,
-		Timestamp: now,
+		MessageID:        messageID,
+		ProfileID:        req.ProfileID,
+		ConfirmSensitive: req.ConfirmSensitive,
+		RunID:            runID,
+		Goal:             req.Goal,
+		StartURL:         req.StartURL,
+		Timestamp:        now,
 	}
 
 	payload, err := json.Marshal(request)
@@ -129,12 +136,13 @@ func (s *RunService) GetRun(
 
 	// 2. 转换成接口响应
 	return &GetRunResponse{
-		RunID:   run.RunID,
-		Status:  run.Status,
-		Session: run.Session,
-		Steps:   run.Steps,
-		Result:  run.Result,
-		Error:   run.Error,
+		ControlDetail: run.ControlDetail,
+		RunID:         run.RunID,
+		Status:        run.Status,
+		Session:       run.Session,
+		Steps:         run.Steps,
+		Result:        run.Result,
+		Error:         run.Error,
 	}, nil
 }
 
@@ -191,6 +199,20 @@ func (s *RunService) HandleExecutionResult(
 	return classifyExecutionResultError(err)
 }
 
+// HandleControlEvent applies confirmed transitions through the repository.
+func (s *RunService) HandleControlEvent(ctx context.Context, event agent.AgentControlEvent) error {
+	if event.MessageID == "" || event.RunID == "" {
+		return fmt.Errorf("%w: invalid control event", agent.ErrPermanentResult)
+	}
+	repo, ok := s.repo.(interface {
+		ApplyControlEvent(context.Context, agent.AgentControlEvent) error
+	})
+	if !ok {
+		return fmt.Errorf("%w: control repository unavailable", agent.ErrPermanentResult)
+	}
+	return classifyExecutionResultError(repo.ApplyControlEvent(ctx, event))
+}
+
 func (s *RunService) DeleteRun(ctx context.Context, runID string) error {
 	messageID, err := generateMessageID()
 	if err != nil {
@@ -224,6 +246,9 @@ func classifyExecutionResultError(err error) error {
 	}
 
 	// Run 不存在：重试也无法解决。
+	if errors.Is(err, agent.ErrPermanentResult) {
+		return err
+	}
 	if errors.Is(err, ErrRunNotFound) {
 		return fmt.Errorf("%w: %w", agent.ErrPermanentResult, err)
 	}

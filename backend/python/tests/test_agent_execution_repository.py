@@ -1,4 +1,5 @@
 import sqlite3
+import json
 
 import pytest
 
@@ -63,3 +64,22 @@ def test_only_current_owner_can_renew_and_finish(tmp_path):
     status, execution = repo.claim_or_get("m1", "r1", "owner-c", "interrupted", 60)
     assert status == "finished"
     assert execution["result_payload"] == "correct result"
+
+
+def test_stop_wins_before_finish_and_saved_result_is_replayed(tmp_path):
+    repo = AgentExecutionRepository(str(tmp_path / "executions.db"))
+    interrupted = json.dumps({"status": "failed", "error": "interrupted"})
+    assert repo.claim_or_get("m1", "r1", "owner", interrupted, 60)[0] == "started"
+    assert repo.request_stop("r1")
+    payload = repo.mark_finished("m1", "r1", "owner", json.dumps({"status": "completed"}))
+    assert json.loads(payload)["status"] == "canceled"
+    status, execution = repo.claim_or_get("m1", "r1", "other", interrupted, 60)
+    assert status == "finished"
+    assert execution["result_payload"] == payload
+    assert not repo.request_stop("r1")
+
+
+def test_stopped_pending_run_cannot_be_claimed(tmp_path):
+    repo = AgentExecutionRepository(str(tmp_path / "executions.db"))
+    assert repo.request_stop("r1")
+    assert repo.claim_or_get("m1", "r1", "owner", "interrupted", 60)[0] == "stopped"
