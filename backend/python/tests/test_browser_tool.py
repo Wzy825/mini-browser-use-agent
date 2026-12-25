@@ -100,3 +100,74 @@ async def test_act_on_page_clears_old_observation_when_no_new_observation():
     assert deps.latest_observation is None
 
     assert deps.step_no == 1
+
+
+@pytest.mark.asyncio
+async def test_open_invokes_browser_client_once():
+    """普通 open 必须调用真实 client.act 一次。"""
+
+    client = FakeBrowserClient(act_result={"status": "succeeded"})
+    deps = BrowserDeps(
+        client=client,
+        run_id="run_test",
+        session_id="session_test",
+    )
+
+    result = await act_on_page(
+        ctx=SimpleNamespace(deps=deps),
+        action_type="open",
+        url="https://example.com/details",
+    )
+
+    assert result == {"status": "succeeded"}
+    assert client.act_calls == [{
+        "session_id": "session_test",
+        "payload": {
+            "run_id": "run_test",
+            "step_no": 1,
+            "action": {
+                "type": "open",
+                "url": "https://example.com/details",
+            },
+        },
+    }]
+
+
+@pytest.mark.asyncio
+async def test_click_without_approval_invokes_browser_client_once():
+    """无需审批的普通 click 必须调用真实 client.act 一次。"""
+
+    client = FakeBrowserClient(act_result={"status": "succeeded"})
+    deps = BrowserDeps(
+        client=client,
+        run_id="run_test",
+        session_id="session_test",
+    )
+    deps.latest_observation = {
+        "url": "https://example.com",
+        "title": "Home",
+        "elements": [{
+            "id": "link-1",
+            "name": "View details",
+            "role": "link",
+        }],
+    }
+
+    result = await act_on_page(
+        ctx=SimpleNamespace(deps=deps),
+        action_type="click",
+        element_id="link-1",
+    )
+
+    assert result == {"status": "succeeded"}
+    assert client.act_calls == [{
+        "session_id": "session_test",
+        "payload": {
+            "run_id": "run_test",
+            "step_no": 1,
+            "action": {
+                "type": "click",
+                "element_id": "link-1",
+            },
+        },
+    }]
