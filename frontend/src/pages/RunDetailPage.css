@@ -19,6 +19,7 @@
 
 /* 左侧任务信息 */
 .run-heading-info {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -26,6 +27,10 @@
 
 /* 任务标题 */
 .run-heading-info h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin: 0;
   font-size: 22px;
   font-weight: 600;
