@@ -31,7 +31,7 @@ function Verdict({ report, onLocate }) {
   return (
     <Descriptions bordered column={1} size="small">
       <Descriptions.Item label="执行状态">
-        <ExecutionStatus status={report.status} />
+        <ExecutionStatus run={report} />
       </Descriptions.Item>
       <Descriptions.Item label="测评结论">
         {report.passed === null ? <><Tag>未评测</Tag>{report.unavailable}</> :

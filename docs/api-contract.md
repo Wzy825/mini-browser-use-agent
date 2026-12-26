@@ -28,7 +28,9 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 通过 `GET /api/runs/{runId}/evaluation` 查询判定。实际标题来自按步号排序的最后一次成功观察或动作回执。状态尚未到达 `succeeded` 或 `failed`、缺少预期标题、成功运行缺少实际标题时返回 409 `EVALUATION_UNAVAILABLE`，前端可展示 `message`。有预期标题时，标题不符或执行失败均返回 200 和 `passed: false`。具体调用和复测见[后端接入说明](../backend/README.md#执行模块如何写入运行记录)。
 
-仅当运行失败且按步号排序的最后一步也失败时，响应包含 `failed_step` 和 `evidence`。标题不符、没有步骤或末步成功时均不关联失败证据。原有 `reason` 字段保持不变。
+`GET /api/evaluations` 汇总未删除的任务。若任务详情为 `blocked` 且 `waitReason` 为 `human` 或 `approval`，概览条目和单次评测的 409 响应保留 `status: "blocked"` 并附 `wait_reason`。等待期间只计入任务总数，不计入 `finished`、失败分类或耗时统计，单次评测不附 `failure`。恢复后按最终结果统计一次。最终受阻的 `blocked` 无 `wait_reason`，计入 `finished` 和“执行受阻”分类，有有效耗时才参与平均，单次评测返回 409 并附 `failure`。两种 `blocked` 均不参与标题评测通过率计算。
+
+执行失败或最终受阻时，仅当按步号排序的最后一步也失败，才关联 `failed_step` 和 `evidence`。200 响应将证据放在顶层，409 响应放在 `failure` 中。标题不符、没有步骤或末步成功时均不关联失败证据。
 
 | `evidence` 字段 | 取值规则 |
 | --- | --- |

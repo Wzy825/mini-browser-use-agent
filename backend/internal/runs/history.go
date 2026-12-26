@@ -117,7 +117,7 @@ func (r *SQLiteRunRepository) EvaluationSnapshot(ctx context.Context, id string)
 		return evaluation.RunSnapshot{}, err
 	}
 	view := evaluation.RunSnapshot{
-		TitleCase: evaluation.TitleCase{RunID: id, Status: string(run.Status), Expected: run.ExpectedTitle},
+		TitleCase: evaluation.TitleCase{RunID: id, Status: string(run.Status), WaitReason: run.WaitReason, Expected: run.ExpectedTitle},
 		Steps:     make([]evaluation.StepEvent, 0, len(run.Steps)), Artifacts: []evaluation.Artifact{},
 	}
 	if run.Error != nil {

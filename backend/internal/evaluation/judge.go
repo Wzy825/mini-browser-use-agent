@@ -9,10 +9,11 @@ import (
 
 // TitleCase 表示一条等待评测的标题读取任务。
 type TitleCase struct {
-	RunID    string `json:"run_id"`
-	Status   string `json:"status"`
-	Expected string `json:"expected"`
-	Actual   string `json:"actual"`
+	RunID      string  `json:"run_id"`
+	Status     string  `json:"status"`
+	WaitReason *string `json:"-"`
+	Expected   string  `json:"expected"`
+	Actual     string  `json:"actual"`
 }
 
 // Verdict 表示一条任务的评测结论。

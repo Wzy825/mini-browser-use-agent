@@ -15,7 +15,7 @@ import (
 // 只取最后一步的错误，避免把已恢复的重试计入失败或逐条读取产物。
 func (r *SQLiteRunRepository) EvaluationHistory(ctx context.Context) ([]evaluation.HistoryItem, error) {
 	const query = `
- SELECT r.run_id, r.goal, r.status, r.created_at, t.started_at, r.updated_at,
+ SELECT r.run_id, r.goal, r.status, w.kind, r.created_at, t.started_at, r.updated_at,
         COALESCE(e.expected_title,''),
         COALESCE((SELECT s.summary FROM run_steps s
           LEFT JOIN run_step_details d USING(run_id,step)
@@ -24,11 +24,13 @@ func (r *SQLiteRunRepository) EvaluationHistory(ctx context.Context) ([]evaluati
           ORDER BY s.step DESC LIMIT 1),''),
         COALESCE(last.status,''), COALESCE(last.action,''), detail.step_error
  FROM runs r
+ LEFT JOIN run_waits w USING(run_id)
  LEFT JOIN run_execution_starts t USING(run_id)
  LEFT JOIN run_expectations e USING(run_id)
  LEFT JOIN run_steps last ON last.run_id=r.run_id AND last.step=(
    SELECT MAX(step) FROM run_steps WHERE run_id=r.run_id)
- LEFT JOIN run_step_details detail ON detail.run_id=r.run_id AND detail.step=last.step`
+ LEFT JOIN run_step_details detail ON detail.run_id=r.run_id AND detail.step=last.step
+ WHERE r.deleted_at IS NULL`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -40,7 +42,8 @@ func (r *SQLiteRunRepository) EvaluationHistory(ctx context.Context) ([]evaluati
 		var goal, created string
 		var started, updated, problem sql.NullString
 		var last evaluation.StepEvent
-		if err := rows.Scan(&c.RunID, &goal, &c.Status, &created, &started, &updated, &c.Expected, &c.Actual, &last.Status, &last.Action, &problem); err != nil {
+		if err := rows.Scan(&c.RunID, &goal, &c.Status, &c.WaitReason, &created, &started, &updated,
+			&c.Expected, &c.Actual, &last.Status, &last.Action, &problem); err != nil {
 			return nil, err
 		}
 		last.RunID = c.RunID
@@ -55,7 +58,7 @@ func (r *SQLiteRunRepository) EvaluationHistory(ctx context.Context) ([]evaluati
 			return nil, fmt.Errorf("parse created_at: %w", err)
 		}
 		item.Goal, item.CreatedAt = goal, &at
-		if started.Valid && updated.Valid && isTerminalStatus(RunStatus(c.Status)) {
+		if started.Valid && updated.Valid && item.WaitReason == "" && isTerminalStatus(RunStatus(c.Status)) {
 			begin, err := time.Parse(time.RFC3339Nano, started.String)
 			if err != nil {
 				return nil, fmt.Errorf("parse started_at: %w", err)

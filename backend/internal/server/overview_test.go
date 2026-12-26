@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"minibrowser/backend/internal/agent"
 	"minibrowser/backend/internal/evaluation"
 	"minibrowser/backend/internal/runs"
 )
@@ -168,6 +169,105 @@ func TestOverview(t *testing.T) {
 	getJSON(t, h, url, 500, &problem)
 	if problem.Code != "RUN_HISTORY_ERROR" {
 		t.Fatal(problem)
+	}
+}
+
+func TestOverviewBlockedWaits(t *testing.T) {
+	db, err := runs.OpenSQLite(filepath.Join(t.TempDir(), "waits.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	repo := runs.NewSQLiteRunRepository(db)
+	svc := runs.NewRunService(repo)
+	h := NewRouter(Deps{History: repo})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func(event agent.AgentControlEvent) string {
+		t.Helper()
+		run, err := svc.CreateRun(ctx, runs.CreateRunRequest{Goal: "读取报表", ExpectedTitle: "报表", ConfirmSensitive: true})
+		must(err)
+		must(repo.UpdateStatus(ctx, run.RunID, runs.RunStatusRunning))
+		event.RunID = run.RunID
+		must(svc.HandleControlEvent(ctx, event))
+		return run.RunID
+	}
+	overview := func() evaluation.Overview {
+		t.Helper()
+		var o evaluation.Overview
+		getJSON(t, h, "/api/evaluations", 200, &o)
+		return o
+	}
+
+	human := wait(agent.AgentControlEvent{MessageID: "human", Event: agent.ControlEventWaitHuman})
+	approvalID, desc := "approve-1", "打开报表"
+	approval := wait(agent.AgentControlEvent{MessageID: "approval", Event: agent.ControlEventApprovalRequired,
+		ApprovalID: &approvalID, Action: "click", Description: &desc})
+	o := overview()
+	if len(o.Items) != 2 || o.Finished != 0 || o.Succeeded != 0 || o.Evaluated != 0 || o.Passed != 0 ||
+		o.Timed != 0 || o.AverageMS != nil || len(o.Categories) != 0 {
+		t.Errorf("active waits affected totals: %+v", o)
+	}
+	reasons := map[string]string{human: "human", approval: "approval"}
+	for _, item := range o.Items {
+		if item.Status != "blocked" || item.WaitReason == "" || item.WaitReason != reasons[item.RunID] ||
+			item.Category != "" || item.Passed != nil || item.DurationMS != nil {
+			t.Errorf("active wait marked as finished: %+v", item)
+		}
+		var detail struct {
+			Code       string
+			Status     string
+			WaitReason string `json:"wait_reason"`
+			Failure    *evaluation.FailureDetail
+		}
+		getJSON(t, h, "/api/runs/"+item.RunID+"/evaluation", 409, &detail)
+		if detail.Code != "EVALUATION_UNAVAILABLE" || detail.Status != "blocked" ||
+			detail.WaitReason != reasons[item.RunID] || detail.Failure != nil {
+			t.Errorf("wrong waiting detail for %s: %+v", item.RunID, detail)
+		}
+	}
+
+	// 写入最终结果时状态仍为 blocked，只有活跃等待记录被清除。
+	reason := "无法登录"
+	must(repo.UpdateExecutionResult(ctx, human, runs.RunStatusBlocked, "done", &reason))
+	o = overview()
+	if len(o.Items) != 2 || o.Finished != 1 || o.Timed != 1 || o.AverageMS == nil ||
+		o.Evaluated != 0 || o.Categories["执行受阻"] != 1 {
+		t.Fatalf("only the terminal block should count: %+v", o)
+	}
+	for _, item := range o.Items {
+		if item.RunID == human && (item.WaitReason != "" || item.Category != "执行受阻" ||
+			item.DurationMS == nil || *o.AverageMS != float64(*item.DurationMS)) {
+			t.Fatalf("terminal block should be the only timing sample: %+v", item)
+		}
+	}
+
+	// 审批通过并恢复后，同一运行只按最终结果统计一次。
+	requestID, err := repo.EnqueueControl(ctx, agent.AgentControlRequest{MessageID: "approve", RunID: approval,
+		Action: agent.ControlActionApprove, ApprovalID: &approvalID, Timestamp: time.Now().UTC()})
+	must(err)
+	must(svc.HandleControlEvent(ctx, agent.AgentControlEvent{MessageID: "resume", RunID: approval,
+		Event: agent.ControlEventResumed, RequestID: &requestID, ApprovalID: &approvalID}))
+	must(repo.BindSession(ctx, approval, runs.Session{SessionID: "session"}, 1))
+	must(repo.CompleteStep(ctx, evaluation.StepEvent{RunID: approval, SessionID: "session", StepNo: 1,
+		OccurredAt: time.Now().UTC(), Action: "observe", Observation: "报表", Status: "succeeded"}))
+	must(repo.UpdateExecutionResult(ctx, approval, runs.RunStatusSucceeded, "done", nil))
+	o = overview()
+	if len(o.Items) != 2 || o.Finished != 2 || o.Succeeded != 1 || o.Timed != 2 || o.Evaluated != 1 ||
+		o.Passed != 1 || !reflect.DeepEqual(o.Categories, map[string]int{"执行受阻": 1}) {
+		t.Fatalf("wrong totals after resume: %+v", o)
+	}
+
+	// 删除也会清除 run_waits，不应凭空产生一条最终受阻记录。
+	deleted := wait(agent.AgentControlEvent{MessageID: "delete", Event: agent.ControlEventWaitHuman})
+	must(svc.DeleteRun(ctx, deleted))
+	if after := overview(); !reflect.DeepEqual(after, o) {
+		t.Fatalf("deleted wait affected overview: %+v", after)
 	}
 }
 
