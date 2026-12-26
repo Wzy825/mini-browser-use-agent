@@ -129,7 +129,9 @@ func TestEvaluateBatch(t *testing.T) {
 	// 检查汇总结果是否正确。
 	if len(s.Results) != 4 ||
 		s.Passed != 1 ||
-		s.PassRate != 0.25 {
+		s.PassRate != 0.25 || s.Timed != 0 || s.AverageMS != nil ||
+		len(s.Categories) != 3 || s.Categories["操作超时"] != 1 ||
+		s.Categories["页面加载超时"] != 1 || s.Categories["标题不符"] != 1 {
 		t.Fatalf("汇总错误: %+v", s)
 	}
 
@@ -144,5 +146,16 @@ func TestEvaluateBatch(t *testing.T) {
 		r[3].FailedStep != 0 ||
 		r[3].Reason == "" {
 		t.Fatalf("判定错误: %+v", r)
+	}
+}
+
+func TestSummaryMissingDurationAndEvidence(t *testing.T) {
+	ms := int64(27)
+	s := SummarizeVerdicts([]Verdict{
+		{TitleCase: TitleCase{Status: "failed"}},
+		{TitleCase: TitleCase{Status: "succeeded", DurationMS: &ms}, Passed: true},
+	})
+	if s.Timed != 1 || s.AverageMS == nil || *s.AverageMS != 27 || s.Categories["其他执行失败"] != 1 || s.PassRate != 0.5 {
+		t.Fatal(s)
 	}
 }

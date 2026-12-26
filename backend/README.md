@@ -132,15 +132,49 @@ go test -count=1 -v ./internal/server -run 'FailureScreenshot|ExclusiveStep'
 
 在 `backend` 下运行 `go test -count=1 -v ./internal/server -run '^TestExecutionHistory$'`。在 PowerShell 设置 `$env:MBA_TEST_CHROME='1'` 后重跑，会额外启动独立无头浏览器和本机测试页。测试直接向 Go 服务传入 Worker 状态，不依赖 RabbitMQ、模型密钥或已有数据库。
 
-真实任务执行环境就绪后，可将以下数组保存为 `cases.json`，把占位网址替换为受控测试页。
+仓库提供[两条固定标题用例](internal/server/testdata/evaluation/cases.json)和[本地测试页](internal/server/testdata/evaluation/site/index.html)。下面的命令均从 `backend` 目录运行。
 
-```json
-[{"goal":"点击查看详情并读取标题","startUrl":"https://example.test/demo","expectedTitle":"销售概览"}]
+**本地复测五个场景**。测试会自动启动随机端口的本地网页、独立无头浏览器和临时 SQLite。它通过 Go 服务提交任务和读取判定，用固定动作及状态通知替代模型决策和 Worker，不需要 API 密钥或 RabbitMQ。
+
+```powershell
+$env:MBA_TEST_CHROME = '1'
+go test -count=1 -v ./internal/server -run '^TestFixedEvaluationCases$'
 ```
 
-运行 `go run ./cmd/evaluate -api http://127.0.0.1:8080 -timeout 2m cases.json` 会依次创建任务，按运行编号轮询并输出 JSON 汇总。每条任务都可能触发模型调用。超时只停止等待，不取消已创建的任务。编译后的程序退出码 0 表示全通过，1 表示有判定未通过，2 表示参数、接口或等待错误。
+| 场景 | 预期 |
+| --- | --- |
+| 读取首页标题 | 返回“报表首页”且评测通过 |
+| 点击“查看详情” | 返回“销售概览”且评测通过 |
+| 第 2 步打开本地缺失页（HTTP 404） | 定位第 2 步，返回 `navigation_failed` 和截图 |
+| 第 2 步点击不存在的元素 | 定位第 2 步，返回 `not_found` 和截图 |
+| 刻意设置错误的预期标题 | 执行成功，评测不通过，无虚构失败步骤 |
 
-用例判定未通过时继续执行下一条。等待超时或接口出错时停止提交后续用例，错误写入标准错误流。若已有判定，标准输出保留这些结果，并在 JSON 中增加 `Partial: true` 和计划用例数 `Total`。通过率 `PassRate` 按 `Passed / len(Results)` 计算。例如计划 4 条，前两条一条通过、一条未通过，第 3 条超时，则报告包含 2 条结果，通过率为 0.5。没有任何判定时不输出报告，完整报告格式不变。
+后三条只在隔离测试中执行，不纳入正式批次。打开缺失页覆盖 `open` 动作失败，起始地址不可达需单独联调。
+
+**真实 Agent 跑批**。先启动正式 Go API、RabbitMQ 和配置好模型的 Python Worker。浏览器应能访问测试页所在机器的本地端口。在一个终端启动静态服务，只暴露页面目录，避免公开预期结果。
+
+```powershell
+python -m http.server 8765 --bind 127.0.0.1 --directory ./internal/server/testdata/evaluation/site
+```
+
+在另一个终端发起两条正常用例。此命令会创建真实任务，可能产生模型调用费用。若浏览器运行在其他主机上，请在浏览器所在环境启动测试页服务。
+
+```powershell
+go run ./cmd/evaluate -api http://127.0.0.1:8080 -timeout 2m ./internal/server/testdata/evaluation/cases.json
+```
+
+命令依次创建任务，按运行编号轮询并输出 JSON 汇总。超时只停止等待，不取消已创建的任务。编译后的程序退出码 0 表示全通过，1 表示有判定未通过，2 表示参数、接口或等待错误。
+
+任务等待人工协助或审批（`blocked` 且 `waitReason` 为 `human` 或 `approval`），以及人工接管期间（`paused` 且 `waitReason` 为 `takeover`），命令只轮询原运行，不自动接管、批准或恢复。等待时间计入同一条用例的 `-timeout`。恢复后只按最终判定统计一次。
+
+用例判定未通过时继续执行下一条。最终受阻、取消、普通暂停、等待超时或接口出错时停止提交后续用例，运行编号和原因写入标准错误流。若已有判定，标准输出保留这些结果，并在 JSON 中增加 `Partial: true` 和计划用例数 `Total`。没有任何判定时不输出报告。
+
+完整报告和中断报告都只统计本批次已有判定的 `Results`。
+
+- `Passed` 为通过数，`PassRate` 为 `Passed / len(Results)`。若计划 4 条，前两条一条通过、一条未通过，第 3 条超时，则报告保留 2 条结果，通过率为 0.5。
+- 单条结果中的 `duration_ms` 与概览一致，从首次开始执行到任务结束，不含排队，包含中途等待。缺少时间记录或时间倒置时省略。有效的 0 毫秒计入样本。
+- `Timed` 是有耗时的判定数，`AverageMS` 是这些样本的平均毫秒数，无样本时为 `null`。
+- `Categories` 按测评中心的分类汇总未通过的用例。标题不符单列，执行失败沿用末步证据的动作和错误码，无法定位时归入“其他执行失败”。
 
 ### 独立内存测试
 

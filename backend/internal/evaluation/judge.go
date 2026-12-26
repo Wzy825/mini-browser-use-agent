@@ -14,6 +14,7 @@ type TitleCase struct {
 	WaitReason *string `json:"-"`
 	Expected   string  `json:"expected"`
 	Actual     string  `json:"actual"`
+	DurationMS *int64  `json:"duration_ms,omitempty"`
 }
 
 // Verdict 表示一条任务的评测结论。
@@ -129,9 +130,43 @@ func (run RunSnapshot) ExecutionFailure() FailureDetail {
 
 // Summary 保存一批任务的评测结果。
 type Summary struct {
-	Results  []Verdict
-	Passed   int
-	PassRate float64
+	Results    []Verdict
+	Passed     int
+	PassRate   float64
+	Timed      int
+	AverageMS  *float64
+	Categories map[string]int
+}
+
+// SummarizeVerdicts 只汇总本批已取得的判定，完整和中断报告共用相同分母。
+func SummarizeVerdicts(results []Verdict) Summary {
+	s := Summary{Results: results, Categories: make(map[string]int)}
+	var sum float64
+	for _, v := range results {
+		if v.DurationMS != nil {
+			s.Timed++
+			sum += float64(*v.DurationMS)
+		}
+		if v.Passed {
+			s.Passed++
+		} else if v.Status == "succeeded" {
+			s.Categories["标题不符"]++
+		} else {
+			var action, code string
+			if v.Evidence != nil {
+				action, code = v.Evidence.Action, v.Evidence.ErrorCode
+			}
+			s.Categories[classifyError(action, code)]++
+		}
+	}
+	if len(results) > 0 {
+		s.PassRate = float64(s.Passed) / float64(len(results))
+	}
+	if s.Timed > 0 {
+		avg := sum / float64(s.Timed)
+		s.AverageMS = &avg
+	}
+	return s
 }
 
 // EvaluateBatch 依次评测所有用例并统计通过率。
@@ -143,7 +178,7 @@ func EvaluateBatch(
 		return Summary{}, fmt.Errorf("评测用例不能为空")
 	}
 
-	var s Summary
+	results := make([]Verdict, 0, len(cases))
 
 	for _, c := range cases {
 		v, err := JudgeTitle(c, events)
@@ -152,14 +187,7 @@ func EvaluateBatch(
 			return Summary{}, err
 		}
 
-		s.Results = append(s.Results, v)
-
-		if v.Passed {
-			s.Passed++
-		}
+		results = append(results, v)
 	}
-
-	s.PassRate = float64(s.Passed) / float64(len(cases))
-
-	return s, nil
+	return SummarizeVerdicts(results), nil
 }

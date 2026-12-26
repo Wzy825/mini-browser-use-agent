@@ -176,6 +176,8 @@ func (r *SQLiteRunRepository) GetByID(
 			result,
 			error,
 			created_at,
+			(SELECT started_at FROM run_execution_starts WHERE run_id = runs.run_id),
+			updated_at,
 			COALESCE((SELECT expected_title FROM run_expectations WHERE run_id = runs.run_id), '')
 		FROM runs
 		WHERE run_id = ? AND deleted_at IS NULL
@@ -206,6 +208,8 @@ func (r *SQLiteRunRepository) GetByID(
 		&resultJSON,
 		&errorJSON,
 		&createdAt,
+		&run.startedAt,
+		&run.updatedAt,
 		&run.ExpectedTitle,
 	)
 

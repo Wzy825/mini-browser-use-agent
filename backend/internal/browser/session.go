@@ -62,6 +62,7 @@ type Session struct {
 	visitedSites map[string]bool
 	// 产物 / 录像
 	runID     string
+	downloads map[string]bool // 当前动作的下载 GUID → 是否结束，受 mu 保护
 	recMu     sync.Mutex
 	recStart  time.Time
 	recFrames [][]byte

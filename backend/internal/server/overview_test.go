@@ -144,6 +144,9 @@ func TestOverview(t *testing.T) {
 		}
 		var verdict evaluation.Verdict
 		getJSON(t, h, prefix+"/evaluation", 200, &verdict)
+		if verdict.DurationMS == nil || !reflect.DeepEqual(verdict.DurationMS, item.DurationMS) {
+			t.Fatalf("运行 %s 的单次评测与概览耗时不一致: %+v, %+v", item.RunID, verdict, item)
+		}
 		if *item.Passed != verdict.Passed || item.Status != verdict.Status {
 			t.Fatal(item, verdict)
 		}
@@ -161,6 +164,17 @@ func TestOverview(t *testing.T) {
 	getJSON(t, h, url, 200, &after)
 	if after.Timed != 6 || after.AverageMS == nil || *after.AverageMS != 5000 || after.Items[9].DurationMS == nil || *after.Items[9].DurationMS != 0 {
 		t.Fatal(after)
+	}
+	if _, err := db.Exec(`DELETE FROM run_execution_starts WHERE run_id='wrong';
+ UPDATE runs SET updated_at=created_at WHERE run_id='timeout'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"pass", "wrong", "timeout"} {
+		var v evaluation.Verdict
+		getJSON(t, h, "/api/runs/"+id+"/evaluation", 200, &v)
+		if id == "pass" && (v.DurationMS == nil || *v.DurationMS != 0) || id != "pass" && v.DurationMS != nil {
+			t.Fatalf("运行 %s 的零值或缺失耗时处理错误: %+v", id, v)
+		}
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
