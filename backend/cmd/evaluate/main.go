@@ -121,14 +121,27 @@ func execute(ctx context.Context, base string, c runs.CreateRunRequest, poll tim
 				return result, fmt.Errorf("评测结果与用例或运行不符")
 			}
 			return verdict, nil
-		case runs.RunStatusRunning, runs.RunStatusPending:
-			select {
-			case <-ctx.Done():
-				return result, ctx.Err()
-			case <-time.After(poll):
+		case runs.RunStatusBlocked:
+			state := evaluation.TitleCase{Status: string(detail.Status), WaitReason: detail.WaitReason}
+			if state.ActiveWait() == "" {
+				if detail.Error != nil && strings.TrimSpace(detail.Error.Message) != "" {
+					return result, fmt.Errorf("任务最终受阻 (blocked): %q", detail.Error.Message)
+				}
+				return result, fmt.Errorf("任务受阻 (blocked)，未提供可继续等待的原因")
 			}
+		case runs.RunStatusPaused:
+			if detail.WaitReason == nil || *detail.WaitReason != "takeover" {
+				return result, fmt.Errorf("任务状态 %q 无法自动评测", detail.Status)
+			}
+		case runs.RunStatusRunning, runs.RunStatusPending:
 		default:
 			return result, fmt.Errorf("任务状态 %q 无法自动评测", detail.Status)
+		}
+		// 人工协助、接管和审批与执行共用单条用例的超时，不代替用户进行控制操作。
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(poll):
 		}
 	}
 }

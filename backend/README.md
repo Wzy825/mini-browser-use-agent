@@ -140,7 +140,9 @@ go test -count=1 -v ./internal/server -run 'FailureScreenshot|ExclusiveStep'
 
 运行 `go run ./cmd/evaluate -api http://127.0.0.1:8080 -timeout 2m cases.json` 会依次创建任务，按运行编号轮询并输出 JSON 汇总。每条任务都可能触发模型调用。超时只停止等待，不取消已创建的任务。编译后的程序退出码 0 表示全通过，1 表示有判定未通过，2 表示参数、接口或等待错误。
 
-用例判定未通过时继续执行下一条。等待超时或接口出错时停止提交后续用例，错误写入标准错误流。若已有判定，标准输出保留这些结果，并在 JSON 中增加 `Partial: true` 和计划用例数 `Total`。没有任何判定时不输出报告。
+任务等待人工协助或审批（`blocked` 且 `waitReason` 为 `human` 或 `approval`），以及人工接管期间（`paused` 且 `waitReason` 为 `takeover`），命令只轮询原运行，不自动接管、批准或恢复。等待时间计入同一条用例的 `-timeout`。恢复后只按最终判定统计一次。
+
+用例判定未通过时继续执行下一条。最终受阻、取消、普通暂停、等待超时或接口出错时停止提交后续用例，运行编号和原因写入标准错误流。若已有判定，标准输出保留这些结果，并在 JSON 中增加 `Partial: true` 和计划用例数 `Total`。没有任何判定时不输出报告。
 
 完整报告和中断报告都只统计本批次已有判定的 `Results`。
 

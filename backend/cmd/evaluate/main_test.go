@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,6 +118,72 @@ func TestBatch(t *testing.T) {
 	}
 	checkEvidence(out.Summary)
 	checkStats(report, 4)
+}
+
+func TestBatchWaits(t *testing.T) {
+	const human = `{"runId":"r2","status":"blocked","waitReason":"human"}`
+	const approval = `{"runId":"r2","status":"blocked","waitReason":"approval"}`
+	const finished = `{"runId":"r2","status":"succeeded"}`
+	for _, tc := range []struct {
+		name   string
+		states []string
+		stop   string
+	}{
+		{"人工协助和接管后恢复", []string{human, `{"runId":"r2","status":"paused","waitReason":"takeover"}`, finished}, ""},
+		{"等待审批后恢复", []string{approval, finished}, ""},
+		{"等待后最终受阻", []string{human, `{"runId":"r2","status":"blocked","error":{"message":"无法登录"}}`}, "无法登录"},
+		{"审批超时", []string{approval}, "timeout"},
+		{"取消", []string{`{"runId":"r2","status":"canceled"}`}, "canceled"},
+		{"普通暂停", []string{`{"runId":"r2","status":"paused"}`}, "paused"},
+		{"未知等待原因", []string{`{"runId":"r2","status":"blocked","waitReason":"unknown"}`}, "blocked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var creates, polls atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "POST /runs":
+					w.WriteHeader(http.StatusAccepted)
+					fmt.Fprintf(w, `{"runId":"r%d"}`, creates.Add(1))
+				case "GET /runs/r1":
+					fmt.Fprint(w, `{"runId":"r1","status":"succeeded"}`)
+				case "GET /runs/r2":
+					i := int(polls.Add(1)) - 1
+					fmt.Fprint(w, tc.states[min(i, len(tc.states)-1)])
+				case "GET /api/runs/r1/evaluation", "GET /api/runs/r2/evaluation":
+					fmt.Fprintf(w, `{"run_id":%q,"status":"succeeded","expected":"A","actual":"A","passed":true}`, strings.Split(r.URL.Path, "/")[3])
+				default:
+					t.Errorf("意外请求 %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer api.Close()
+			c := runs.CreateRunRequest{Goal: "read title", StartURL: "https://example.org", ExpectedTitle: "A"}
+			timeout := 3 * time.Second
+			if tc.stop == "timeout" {
+				timeout = 500 * time.Millisecond
+			}
+			report, err := batch(t.Context(), api.URL, []runs.CreateRunRequest{c, c}, timeout, 10*time.Millisecond)
+			if creates.Load() != 2 || len(report.Results) == 0 || report.PassRate != 1 || report.Results[0].RunID != "r1" {
+				t.Fatalf("已完成的判定丢失或重复提交: %+v %v", report, err)
+			}
+			if tc.stop == "" {
+				if err != nil || report.Passed != 2 || len(report.Results) != 2 || report.Results[1].RunID != "r2" {
+					t.Fatal(report, err)
+				}
+				return
+			}
+			if len(report.Results) != 1 || err == nil || !strings.Contains(err.Error(), "r2") {
+				t.Fatal(report, err)
+			}
+			if tc.stop == "timeout" {
+				if !errors.Is(err, context.DeadlineExceeded) || polls.Load() < 2 {
+					t.Fatal(err)
+				}
+			} else if !strings.Contains(err.Error(), tc.stop) || int(polls.Load()) != len(tc.states) {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestWriteReport(t *testing.T) {
