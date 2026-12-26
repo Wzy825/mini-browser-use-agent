@@ -59,9 +59,12 @@ const sessions = runsApi.injectEndpoints({
     stopBrowser: builder.mutation({
       async queryFn(id) {
         try {
-          const { data } = await http.patch(sessionPath(id), { action: 'stop' })
+          const { data } = await http.patch(sessionPath(id), { action: 'stop' }, { timeout: 45000 })
           return { data: browserStopResult(id, data) }
         } catch (error) {
+          if (['ECONNABORTED', 'ETIMEDOUT'].includes(error.code)) {
+            return { error: { message: '停止请求超时，未收到保存回执。请刷新会话并检查 Profile 数据。' } }
+          }
           return { error: failure(error) }
         }
       },

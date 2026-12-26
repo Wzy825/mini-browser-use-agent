@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Alert, Button, Card, Col, Drawer, Empty, Input, Row, Select, Space, Table, Tag, Tooltip } from 'antd'
 import { ArrowRight, Clock3, Download, FileText, Layers, ListChecks, Monitor, Pencil, Play, Plus, RefreshCw, Search, ShoppingCart, SlidersHorizontal, UserRound } from 'lucide-react'
 import RunStatusBadge from '../components/RunStatusBadge'
-import { workflowTemplates, createMockWorkflowRun, getMockWorkflowHistory } from '../mocks/workflows.js'
+import { useListWorkflowsQuery, useGetWorkflowQuery, useWorkflowHistoryQuery, useRunWorkflowMutation } from '../api/workflows'
 import './WorkflowPage.css'
 
 const useMock = import.meta.env.VITE_USE_MOCK === 'true'
@@ -14,7 +14,7 @@ const fieldLabels = {
 
 // 其他卡片仅展示规划中的模板类型，不代表后端已实现。
 const templates = [
-  { ...workflowTemplates[0], icon: FileText, description: '访问指定网页，读取实际页面标题并返回结果。', scene: '网页检查', required: '起始网页地址', profile: '无需 Profile', profileType: 'none', output: '文本' },
+  { workflowId: 'page-title', icon: FileText, description: '访问指定网页，读取实际页面标题并返回结果。', scene: '网页检查', required: '起始网页地址', profile: '无需 Profile', profileType: 'none', output: '文本' },
   { workflowId: 'planned-compare', name: '多网站商品比价', icon: ShoppingCart, description: '在多个电商网站搜索同一商品，比较价格并输出汇总结果。', scene: '数据收集', required: '商品名称、对比网站', profile: '可选电商平台 Profile', profileType: 'optional', output: 'Excel' },
   { workflowId: 'planned-download', name: '登录后下载报表', icon: Download, description: '登录指定网站，按条件生成并下载报表文件。', scene: '办公自动化', required: '目标网站、报表类型、时间范围', profile: '需要目标网站 Profile', profileType: 'required', output: '文件' },
   { workflowId: 'planned-regression', name: '网站回归测试', icon: Monitor, description: '按照预设用例自动访问网站并完成回归测试。', scene: '网页检查', required: '目标网站、测试用例', profile: '可选登录 Profile', profileType: 'optional', output: 'Markdown' },
@@ -23,7 +23,7 @@ const templates = [
 ]
 const supported = templates[0]
 const defaultFilters = { search: '', scene: 'all', output: 'all', profile: 'all', sort: 'default' }
-const initialValues = () => Object.fromEntries(supported.parameters.map(parameter => [parameter.name, parameter.default]))
+const initialValues = template => Object.fromEntries(template.parameters.map(parameter => [parameter.name, parameter.default]))
 const formatTime = value => {
   const time = new Date(value)
   return value && !Number.isNaN(time.getTime()) ? time.toLocaleString('zh-CN', { hour12: false }) : '—'
@@ -50,7 +50,7 @@ function TemplateCard({ template, onRun }) {
         <div className="workflow-card-metrics"><div><small>成功率</small><strong>—</strong></div><div><small>平均耗时</small><strong>—</strong></div></div>
         <Space size={6}>
           <Button size="small" type={available ? 'primary' : 'default'} ghost={available} disabled={!available}
-            icon={<Play size={13}/>} onClick={onRun}>{available && !useMock ? '预览' : '运行'}</Button>
+            icon={<Play size={13}/>} onClick={onRun}>运行</Button>
           <Tooltip title="自定义工作流暂未支持"><span><Button size="small" disabled icon={<Pencil size={13}/>}>编辑</Button></span></Tooltip>
         </Space>
       </div>
@@ -78,38 +78,52 @@ function WorkflowFilters({ filters, onChange, onReset }) {
   )
 }
 
-function RunDrawer({ open, onClose, values, setValues, onCreated }) {
+function RunDrawer({ onClose, preset }) {
+  const { data, error, refetch } = useGetWorkflowQuery(supported.workflowId)
+  if (!data) return (
+    <Drawer open onClose={onClose} title="运行工作流" loading={!error}>
+      {error && <Alert type="error" title={error.message} action={<Button onClick={refetch}>重试</Button>} />}
+    </Drawer>
+  )
+  return <RunForm template={data} preset={preset} onClose={onClose} />
+}
+
+function RunForm({ template, preset, onClose }) {
+  const navigate = useNavigate()
+  const [runWorkflow] = useRunWorkflowMutation()
+  const [values, setValues] = useState(() => ({ ...initialValues(template), ...preset }))
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const [error, setError] = useState('')
   const [createdId, setCreatedId] = useState('')
-  function reset() { setValues(initialValues()); setError(''); setCreatedId('') }
+  function reset() { setValues(initialValues(template)); setError(''); setCreatedId('') }
   async function handleRun(event) {
     event.preventDefault()
-    if (!useMock || submittingRef.current) return
+    if (submittingRef.current) return
     submittingRef.current = true
     setSubmitting(true); setError(''); setCreatedId('')
     try {
-      const { runId } = await createMockWorkflowRun(supported.workflowId, values)
-      setCreatedId(runId)
-      onCreated()
+      const { runId } = await runWorkflow({ id: template.workflowId, values }).unwrap()
+      if (!runId) throw new Error('创建响应缺少任务编号')
+      if (useMock) setCreatedId(runId)
+      else navigate('/runs/' + encodeURIComponent(runId))
     } catch (runError) {
-      setError(runError.message || '创建模拟任务失败，请重试')
+      setError(runError.message || '创建任务失败，请重试')
     } finally {
       submittingRef.current = false
       setSubmitting(false)
     }
   }
   return (
-    <Drawer title={supported.name} open={open} onClose={() => { if (!submitting) onClose() }}
+    <Drawer title={template.name} open onClose={() => { if (!submitting) onClose() }}
       closable={!submitting} maskClosable={!submitting} width={480}>
       <p className="muted">{supported.description}</p>
       <div className="workflow-steps" aria-label="工作流步骤示意">
         <span>打开网页</span><ArrowRight size={15}/><span>读取标题</span><ArrowRight size={15}/><span>返回结果</span>
       </div>
       <form className="workflow-form" onSubmit={handleRun} aria-busy={submitting}>
-        {supported.parameters.map(parameter => {
-          const field = fieldLabels[parameter.name]
+        {template.parameters.map(parameter => {
+          const field = fieldLabels[parameter.name] ?? { label: parameter.name }
           const id = 'workflow-field-' + parameter.name
           return <div className="workflow-field" key={parameter.name}>
             <label htmlFor={id}>{field.label}{parameter.required ? <span className="workflow-required"> *</span> : '（选填）'}</label>
@@ -122,10 +136,9 @@ function RunDrawer({ open, onClose, values, setValues, onCreated }) {
         {error && <Alert showIcon type="error" title={error} />}
         {createdId && <Alert showIcon type="success" title="模拟任务已创建"
           description={<Link to={'/runs/' + encodeURIComponent(createdId)}>查看任务详情 →</Link>} />}
-        {!useMock && <Alert type="info" showIcon title="当前为界面预览" description="可以填写运行参数；真实执行及历史查询需等待接口联调。" />}
         <div className="workflow-form-actions">
           <Button disabled={submitting} onClick={reset}>重置参数</Button>
-          <Button type="primary" htmlType="submit" disabled={!useMock || submitting} loading={submitting} icon={<Play size={15}/>}>
+          <Button type="primary" htmlType="submit" disabled={submitting} loading={submitting} icon={<Play size={15}/>}>
             {useMock ? '创建模拟任务' : '运行工作流'}
           </Button>
         </div>
@@ -134,10 +147,14 @@ function RunDrawer({ open, onClose, values, setValues, onCreated }) {
   )
 }
 
-function RunHistory({ history, onRefresh, onReuse }) {
+function RunHistory({ template, onReuse }) {
+  const { data, isFetching, error, refetch } = useWorkflowHistoryQuery(template.workflowId, {
+    refetchOnMountOrArgChange: true,
+  })
+  const history = data?.items ?? []
   const columns = [
     { title: '运行时间', dataIndex: 'createdAt', width: 166, render: formatTime },
-    { title: '工作流', width: 126, render: () => supported.name },
+    { title: '工作流', width: 126, render: () => template.name },
     { title: '输入摘要', width: 210, ellipsis: true, render: (_, row) => row.parameters.startUrl + (row.parameters.expectedTitle ? ' · ' + row.parameters.expectedTitle : '') },
     { title: 'Profile', width: 88, render: () => '无' },
     { title: '输出格式', width: 88, render: () => supported.output },
@@ -149,23 +166,25 @@ function RunHistory({ history, onRefresh, onReuse }) {
   return (
     <Card className="workflow-history" size="small">
       <header className="workflow-section-header">
-        <h2><Clock3 size={18}/> 最近运行 {useMock && <small className="muted">（{history.length}）</small>}</h2>
-        <Button size="small" disabled={!useMock} icon={<RefreshCw size={14}/>} onClick={onRefresh}>刷新记录</Button>
+        <h2><Clock3 size={18}/> 最近运行 <small className="muted">（{history.length}）</small></h2>
+        <Button size="small" loading={isFetching} icon={<RefreshCw size={14}/>} onClick={refetch}>刷新记录</Button>
       </header>
-      <Table columns={columns} dataSource={history} rowKey="runId" size="small" scroll={{ x: 1027 }}
+      {error && <Alert type="error" showIcon title={error.message} />}
+      <Table loading={isFetching} columns={columns} dataSource={history} rowKey="runId" size="small" scroll={{ x: 1027 }}
         pagination={history.length > 5 ? { pageSize: 5, hideOnSinglePage: true, showSizeChanger: false } : false}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={useMock ? '暂无模拟运行记录，运行内置模板后可在此查看。' : '真实运行记录待接口联调，暂不展示模拟数据。'} /> }} />
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={useMock ? '暂无模拟运行记录，运行内置模板后可在此查看。' : '暂无运行记录'} /> }} />
     </Card>
   )
 }
 
 export default function WorkflowPage() {
   const [filters, setFilters] = useState(defaultFilters)
-  const [history, setHistory] = useState(() => useMock ? getMockWorkflowHistory(supported.workflowId) : [])
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const [values, setValues] = useState(initialValues)
-  const refresh = () => { if (useMock) setHistory(getMockWorkflowHistory(supported.workflowId)) }
-  const visibleTemplates = templates.filter(template => {
+  const [preset, setPreset] = useState(null)
+  const { data, error, isLoading, refetch } = useListWorkflowsQuery()
+  // 只开放服务端已提供、且前端支持的模板。
+  const titleTemplate = data?.items?.find(item => item.workflowId === supported.workflowId)
+  const cards = titleTemplate ? [{ ...supported, ...titleTemplate }, ...templates.slice(1)] : templates.slice(1)
+  const visibleTemplates = cards.filter(template => {
     const matchesSearch = [template.name, template.description, template.required].some(value => value.toLowerCase().includes(filters.search.trim().toLowerCase()))
     return matchesSearch && (filters.scene === 'all' || template.scene === filters.scene)
       && (filters.output === 'all' || template.output === filters.output)
@@ -179,22 +198,23 @@ export default function WorkflowPage() {
           <p>预置可复用的自动化工作流模板，开箱即用；更多模板与自定义功能正在规划中。</p>
         </div>
         <Space wrap>
-          <Tag color={useMock ? 'orange' : 'default'}>{useMock ? '模拟演示' : '界面预览 · 接口待联调'}</Tag>
+          <Tag color={useMock ? 'orange' : 'default'}>{useMock ? '模拟演示' : '真实模式'}</Tag>
           <Tooltip title="新建自定义工作流暂未支持"><span><Button type="primary" disabled icon={<Plus size={16}/>}>新建工作流</Button></span></Tooltip>
         </Space>
       </header>
       <WorkflowFilters filters={filters} onChange={(key, value) => setFilters(previous => ({ ...previous, [key]: value }))} onReset={() => setFilters(defaultFilters)}/>
-      <section aria-label="工作流模板">
+      <section aria-label="工作流模板" aria-busy={isLoading}>
+        {isLoading && <p>正在加载工作流…</p>}
+        {error && <Alert showIcon type="error" title={error.message} action={<Button onClick={refetch}>重试</Button>} />}
         <Row gutter={[12, 12]}>
           {visibleTemplates.map(template => <Col key={template.workflowId} xs={24} md={12} xl={8} className="workflow-card-column">
-            <TemplateCard template={template} onRun={() => { setValues(initialValues()); setDrawerOpen(true) }}/>
+            <TemplateCard template={template} onRun={() => setPreset({})}/>
           </Col>)}
         </Row>
         {!visibleTemplates.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的工作流模板" />}
       </section>
-      <RunHistory history={history} onRefresh={refresh} onReuse={row => { setValues({ ...initialValues(), ...row.parameters }); setDrawerOpen(true) }}/>
-      {drawerOpen && <RunDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}
-        values={values} setValues={setValues} onCreated={refresh}/>}
+      {titleTemplate && <RunHistory template={titleTemplate} onReuse={row => setPreset(row.parameters)} />}
+      {preset && <RunDrawer preset={preset} onClose={() => setPreset(null)} />}
     </main>
   )
 }

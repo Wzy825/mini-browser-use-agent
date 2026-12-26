@@ -1,6 +1,8 @@
+import { validateWorkflowParameters, runWorkflow, listWorkflows, getWorkflow, getWorkflowHistory } from '../src/api/workflowRequests.js'
+import http from '../src/api/http.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { workflowTemplates, validateWorkflowParameters, createMockWorkflowRun, getMockWorkflowHistory } from '../src/mocks/workflows.js'
+import { workflowTemplates, createMockWorkflowRun, getMockWorkflowHistory } from '../src/mocks/workflows.js'
 import { getRun, deleteRun } from '../src/mocks/runs.js'
 
 test('工作流页面布局的数据只包含当前 page-title 内置模板', () => {
@@ -44,4 +46,30 @@ test('模拟工作流每次创建新任务，同本地任务数据源共享记�
   assert.deepEqual(getMockWorkflowHistory('page-title')[0].parameters, values)
   await deleteRun(first.runId)
   assert.deepEqual(getMockWorkflowHistory('page-title').map(row => row.runId), [second.runId])
+})
+
+test('工作流请求使用模板路径，参数嵌套并省略空标题', async () => {
+  const original = http.defaults.adapter
+  const requests = []
+  http.defaults.adapter = async config => {
+    requests.push([config.method, config.url, config.data && JSON.parse(config.data)])
+    return { status: 200, data: {}, config }
+  }
+  try {
+    await listWorkflows()
+    await getWorkflow('page-title')
+    await getWorkflowHistory('page-title')
+    const startUrl = 'https://example.com'
+    await runWorkflow('page-title', { startUrl, expectedTitle: ' ', goal: '忽略' })
+    await runWorkflow('page-title', { startUrl, expectedTitle: ' Example Domain ' })
+    assert.deepEqual(requests, [
+      ['get', '/workflows', undefined],
+      ['get', '/workflows/page-title', undefined],
+      ['get', '/workflows/page-title/runs', undefined],
+      ['post', '/workflows/page-title/runs', { parameters: { startUrl } }],
+      ['post', '/workflows/page-title/runs', { parameters: { startUrl, expectedTitle: 'Example Domain' } }],
+    ])
+  } finally {
+    http.defaults.adapter = original
+  }
 })
