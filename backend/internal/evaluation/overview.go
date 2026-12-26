@@ -6,6 +6,14 @@ import (
 	"time"
 )
 
+// ActiveWait 只返回仍可恢复的 blocked 等待。写入最终结果会清除 run_waits。
+func (c TitleCase) ActiveWait() string {
+	if c.Status == "blocked" && c.WaitReason != nil && (*c.WaitReason == "human" || *c.WaitReason == "approval") {
+		return *c.WaitReason
+	}
+	return ""
+}
+
 // UnavailableReason 与单次评测接口共用，空串表示可以判定。
 func (c TitleCase) UnavailableReason() string {
 	switch {
@@ -25,13 +33,17 @@ type HistoryItem struct {
 	Goal       string     `json:"goal,omitempty"`
 	CreatedAt  *time.Time `json:"created_at,omitempty"`
 	Status     string     `json:"status"`
+	WaitReason string     `json:"wait_reason,omitempty"`
 	Passed     *bool      `json:"passed"`
 	DurationMS *int64     `json:"duration_ms"`
 	Category   string     `json:"category,omitempty"`
 }
 
 func (c TitleCase) HistoryItem(last StepEvent) HistoryItem {
-	item := HistoryItem{RunID: c.RunID, Status: c.Status}
+	item := HistoryItem{RunID: c.RunID, Status: c.Status, WaitReason: c.ActiveWait()}
+	if item.WaitReason != "" {
+		return item
+	}
 	if c.UnavailableReason() == "" {
 		passed := c.passed()
 		item.Passed = &passed
@@ -92,6 +104,9 @@ func Summarize(items []HistoryItem) Overview {
 	o := Overview{Items: items, Categories: make(map[string]int)}
 	var sum float64
 	for _, item := range items {
+		if item.WaitReason != "" {
+			continue
+		}
 		switch item.Status {
 		case "succeeded", "failed", "blocked":
 			o.Finished++
