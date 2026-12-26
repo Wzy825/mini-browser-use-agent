@@ -1,10 +1,10 @@
-# Mini Browser Use Agent 一期接口方案 v0.2
+# Mini Browser Use Agent 一期接口方案 v0.3
 
-首轮接口约定已由提供方和调用方确认，开发及联调以 v0.2 为准。
+在 v0.2 基础上补充任务控制、审批、键鼠接管、Profile、工作流和评测接口。以下路径为 Go 服务路径。已注册的接口与端到端验收结果分开记录。
 
 ## 1. 入口与标识
 
-React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏览器管理路由为 `/sessions/:sessionId`。两页共用 `BrowserPreview`。浏览器画面连接状态由组件管理，任务状态由 Go 提供。
+React 任务详情页 `/runs/:runId` 和浏览器管理页 `/browsers` 共用 `BrowserPreview`。Vite 将 `/api/runs` 下的普通任务请求和 `/api/workflows` 去掉 `/api` 前缀。浏览器、Profile、评测及产物请求保留 `/api`。
 
 任务模块生成 `runId`，浏览器模块生成 `sessionId`。由任务模块维护运行与会话的关联。同一会话可以关联不同时段的运行，步骤和产物必须按运行归档。对前端的 JSON 暂用 camelCase，浏览器及评测内部暂用 snake_case，由任务 HTTP 层转换。时间采用 UTC RFC 3339，时长用毫秒。
 
@@ -17,10 +17,21 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 `POST /runs`，由罗权负责。请求示例：
 
 ```json
-{"goal":"点击查看详情并读取标题","startUrl":"https://example.test/demo"}
+{"goal":"点击查看详情并读取标题","startUrl":"https://example.test/demo","expectedTitle":"销售概览","confirmSensitive":false}
 ```
 
-两字段首轮必填，地址使用联调测试页，例如上面的占位地址。成功返回 HTTP 202 和 `{"runId":"run_001","status":"pending"}`。前端通过运行编号进入详情。缺少字段或地址格式错误时返回 HTTP 400，例如 `{"error":{"code":"INVALID_INPUT","message":"请输入有效的测试页地址"}}`。
+仅 `goal` 必填。省略 `startUrl` 时由 Planner 选择起始站点。`expectedTitle` 用于标题评测，`profileId` 指浏览器登录态配置，均可省略。上例地址为占位符。成功返回 HTTP 202 和 `{"runId":"run_001","status":"pending"}`，目标为空或提供的地址无效时返回 400。
+
+**所有点击前都需确认** 对应布尔字段 `confirmSensitive`，默认 `false`。开启后，Agent 每次点击前都请求审批。关闭后，仍对元素名称去除首尾空格、忽略大小写后精确匹配以下名单的点击请求审批。
+
+`submit`、`提交`、`确认提交`、`delete`、`删除`、`pay`、`支付`、`send`、`发送`。
+
+此规则仅针对 Agent 点击。输出格式、任务时限、录像开关暂不随创建请求提交。
+
+### 任务列表与删除
+
+- `GET /runs` 返回 `{total, items}`。
+- `DELETE /runs/{runId}` 成功返回 204，无响应体。删除会移除列表记录并提交取消消息，不能据此判断 Worker 已停止。需要保留历史记录时使用 `stop`。
 
 ### 查询任务详情
 
@@ -42,7 +53,7 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 `GET /api/runs/{runId}/artifacts` 返回该运行的 `artifacts`。内置截图的 `source_ref` 为 `/api/runs/{runId}/artifacts/screenshots/{step}`。该地址支持 GET 和 HEAD，成功返回 200、`image/jpeg` 和 `Cache-Control: private, no-store`。步号范围为 1 至 2147483647，非法步号返回 400 `INVALID_STEP_NO`，该运行与步号没有内置图片时返回 404 `SCREENSHOT_NOT_FOUND`。会话停止不影响读取。
 
-`GET /runs/{runId}`，由罗权负责。查到任务返回 HTTP 200，找不到返回 HTTP 404 与 `RUN_NOT_FOUND`。请求失败由 HTTP 状态表示，任务执行失败由响应体里的任务状态表示。
+`GET /runs/{runId}` 查到任务返回 HTTP 200，找不到返回 HTTP 404 和 `{"error":"run not found"}`。请求失败由 HTTP 状态表示，任务执行失败由响应体里的任务状态表示。
 
 | 情形 | 响应要点 | 页面表现 |
 | --- | --- | --- |
@@ -74,18 +85,34 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 `steps` 无数据时返回空数组，首轮每次返回已记录步骤，按步号升序。同一运行内步号稳定。示例终态结果为 `"result":{"title":"销售概览"}`。前端首轮拟每 1 秒查询一次，避免请求重叠，切换页面或任务结束时停止。刷新时从 URL 读取原运行编号重新查询。预览断线后仍可查询任务状态。
 
-### 暂停、恢复与人工接管
+### 任务控制与审批
 
-`POST /runs/{runId}/actions`，由罗权提供并与阮永斌协调。请求如 `{"action":"pause"}`。暂定操作为 `pause`、`resume`，接管纳入 MVP 后再启用 `takeover`、`release`。恢复使用原运行编号。
+`POST /runs/{runId}/actions` 请求示例为 `{"action":"pause"}`。通过原运行编号查询后续状态。
 
 | 操作 | 允许的状态与条件 | 生效后 |
 | --- | --- | --- |
 | `pause` | 运行中，Agent 持有控制权 | `paused` |
 | `resume` | 已暂停，控制权未交给用户 | `running` |
-| `takeover` | 运行中或已暂停，会话可用 | Agent 已暂停且用户获得输入权限 |
-| `release` | 当前用户持有控制权 | 撤销人工输入权限，Agent 恢复执行 |
+| `stop` | pending、running、paused 或有等待原因的 blocked | canceled，保留记录 |
+| `takeover` | running、普通 paused 或 blocked 且 waitReason=human | paused 且 waitReason=takeover，仍须申请 WS 租约 |
+| `release` | paused 且 waitReason=takeover，前端先归还 WS 租约 | Agent 恢复执行 |
 
-异步受理返回 HTTP 202 和 `{"runId":"run_001","action":"pause","accepted":true}`。前端以详情返回的实际状态为准，等待期间禁用重复操作。状态不允许时返回 HTTP 409 和 `INVALID_RUN_STATE`。接管需要详情返回控制方，前端收到确认后才开放键鼠。归还时先撤销人工控制，再恢复 Agent。若后端另拟同步响应或控制通道，联调前统一。
+详情中的 `waitReason`、`pendingAction`、`approval` 无值时为 null。可选字段包括 `workflowId`、`profileId`、`controlError`。详情还返回 `confirmSensitive`、`controlOwner`（agent、human、none）和 `canControl`。等待中的 blocked（human 或 approval）继续轮询。最终受阻、succeeded、failed、canceled 停止轮询。
+
+待审批时为 `blocked` 且 `waitReason=approval`。从 `approval` 读取 `approvalId`、`action`、`description`、`status`。向 `POST /runs/{runId}/approvals/{approvalId}` 提交 `{"decision":"approve"}` 或 `{"decision":"reject","reason":"请改用其他操作"}`。驳回后由 Agent 重新规划。
+
+控制与审批均异步受理。202 示例为 `{"runId":"run_001","requestId":"msg_001","action":"pause","accepted":true,"status":"accepted"}`。等待期间禁用重复操作，以详情确认结果。异步失败读取 `controlError.requestId` 和 `controlError.reason`。参数错误返回 400，任务不存在返回 404，状态或决策冲突返回 409 `INVALID_RUN_STATE`。
+
+### 参数化工作流
+
+| Go 接口 | 输入与返回 |
+| --- | --- |
+| `GET /workflows` | 200，返回 `{items,total}`，一期内置 `page-title` |
+| `GET /workflows/{workflowId}` | 200，返回 workflowId、name、parameters，参数含 name、type、default、required |
+| `POST /workflows/{workflowId}/runs` | 提交 `{"parameters":{"startUrl":"https://example.com","expectedTitle":"Example Domain"}}`，202 返回新的 runId、status |
+| `GET /workflows/{workflowId}/runs` | 200，返回 `{items,total}`，每项含 runId、status、createdAt、parameters |
+
+`page-title` 由模板生成目标，必须提供 `parameters.startUrl`，预期标题可省略。每次换参重跑保留历史。参数错误返回 400，模板不存在返回 404。
 
 ## 3. Agent ↔ 浏览器操作与会话
 
@@ -93,11 +120,12 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 | 浏览器组接口 | 建议输入 | 建议返回与处理 |
 | --- | --- | --- |
-| `POST /api/v1/sessions` | `run_id`、`start_url`，以及约定的项目、视口、超时和可选 Profile 配置 | HTTP 202，`{"session_id":"session_001","status":"starting","poll_after_ms":500}`。任务模块按返回的间隔查会话。 |
+| `POST /api/v1/sessions` | 会话配置，可选 `profile_id` | HTTP 202，返回实际状态，例如 `{"session_id":"session_001","status":"running","poll_after_ms":0}` |
 | `GET /api/v1/sessions/{id}` | 会话编号 | `starting/running/stopped/failed`。可预览时提供 `preview_url`，失败时提供 `status_reason`。任务层将可预览的 `running` 映射为公开会话的 `ready`。 |
 | `POST /api/v1/sessions/{id}/observe` | `run_id`、`step_no`，与同次运行的 `/act` 共用步号序列 | 返回页面 URL、标题和观察结果。启用执行记录时，独立观察记为 `observe` 步骤，成功时 `observation` 保存页面标题。动作内部读取页面不额外占用步号。 |
 | `POST /api/v1/sessions/{id}/act` | `run_id`、`step_no` 和动作对象 | 动作结果、变化、可选新观察及产物引用。动作执行失败仍可返回 HTTP 200 与 `status: "failed"`，会话不存在等请求错误按 HTTP 状态处理。 |
-| `PATCH /api/v1/sessions/{id}` | 会话编号及停止操作，具体请求体待确认 | 停止会话或返回失败原因。由会话生命周期负责人处理。 |
+| `PATCH /api/v1/sessions/{id}` | `{"action":"stop"}` | 停止浏览器会话，与停止任务分开处理 |
+| `POST /runs/{runId}/sessions/{sessionId}/heartbeat` | Worker 为当前任务绑定的会话续期 | 200 返回 `{"active":true}`，无有效绑定返回 409，会话不可用返回 404 |
 
 点击请求示例：
 
@@ -107,11 +135,42 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 成功动作可返回 `{"run_id":"run_001","session_id":"session_001","step_no":2,"status":"ok","change":"changed","title":"销售概览"}`。失败示例为同一运行和步号，`status: "failed"`，`error: {"code":"ACTION_TIMEOUT","message":"点击超时","retryable":true}`。动作名拟用浏览器稿的 `open/click/type`，Agent 现有的 `navigate/input` 由适配层映射。上述错误码及重试条件待确认。
 
-## 4. React ↔ 浏览器预览
+### 浏览器 Profile
 
-浏览器组草案提供 `GET /api/v1/sessions/{id}/live` 的 WebSocket 升级入口。React 使用后端返回的连接地址打开画面。首轮拟由任务详情返回该地址，独立会话页可从会话详情取得。
+任务用 `profileId`，直接创建会话用 `profile_id`。同一 Profile 不能同时用于两个会话，跨会话复用前先停止旧会话。
 
-连接后先收到 `attached` 文本消息，含 `session_id`、`url`、`title`、`viewport` 和 `seq`。预览组件先核对会话编号，再处理 16 字节帧头加 JPEG 的二进制帧。切页时按浏览器稿的 `page` 事件更新画面。最终帧协议、鉴权、有效期和重连方式由阮永斌提供真实样例确认。断线时显示预览断开，会话可用时重新获取连接信息再连接。
+| 接口 | 请求与成功响应 |
+| --- | --- |
+| `GET /api/v1/profiles` | 200，返回 `{"profiles":[]}` 形式的列表 |
+| `POST /api/v1/profiles` | 提交 `{"name":"测试账号"}`，201 返回 Profile |
+| `GET /api/v1/profiles/{id}` | 200 返回 Profile |
+| `PATCH /api/v1/profiles/{id}` | 提交 `{"name":"新名称"}`，200 返回 profile_id、name、updated_at、renamed |
+| `DELETE /api/v1/profiles/{id}` | 200 软删除，返回 deleted_at、restorable_until 等字段 |
+| `POST /api/v1/profiles/{id}/restore` | 在恢复期内还原，200 返回 Profile |
+
+Profile 包含 `profile_id`、`name`、`project_id`、`status`、`created_at`、`updated_at`，可选 `sites`、`last_used_at`、`deleted_at`。状态为 valid、expired 或 unknown。名称无效返回 400，找不到返回 404，使用中冲突返回 409。
+
+## 4. React ↔ 浏览器预览与人工输入
+
+通过任务详情的 `session.previewUrl` 或会话详情的 `preview_url` 连接 WebSocket `/api/v1/sessions/{id}/live`。核对首条 `attached` 消息中的 `session_id` 后，解析 16 字节帧头及其后的 JPEG。预览连接成功仅表示可以观看。
+
+### 接管与归还顺序
+
+1. HTTP 提交 `takeover`。轮询确认 `status=paused`、`waitReason=takeover`、`controlOwner=human`、`pendingAction=null`、`canControl=true`。
+2. 在当前 WS 发送 `{"type":"control","action":"takeover","user_id":"u1"}`。只有该连接收到 `{"type":"control","action":"taken","holder":"human:u1","conn":"c_123"}` 才开放输入。
+3. 失焦时发送 `{"type":"input","action":"reset"}` 释放按键，保留租约。归还时先停止输入并重置按键，发送 `{"type":"control","action":"release"}`，收到 `released` 且 `holder=agent` 后再提交 HTTP `release`。
+4. 断线清理旧连接租约，不自动恢复 Agent。重连后重新核对任务状态并申请租约。任务层的 `canControl` 仅表示允许申请，不能证明当前连接已获授权。服务端跨模块校验仍待联调。
+
+### WS 输入消息
+
+| type | 字段及约定 |
+| --- | --- |
+| mouse | action 为 move、down、up。x、y 按实际画面归一化到 0～1。button 为 left、right、middle，buttons 位掩码对应 1、2、4 |
+| wheel | x、y 同上，deltaX、deltaY 为滚动量，modifiers 为修饰键 |
+| keyboard | action 为 down 或 up，附 key、code、modifiers |
+| text | text 为已提交的文本 |
+
+`modifiers` 按位组合 alt=1、ctrl=2、meta=4、shift=8。可携带 `seq` 关联错误。收到 `input_error` 或 `control_error` 时读取 code、message，权限失效时停止发送。
 
 ## 5. Agent → 步骤记录、产物与评测
 
@@ -159,7 +218,9 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 **回放与下载**通过 `GET /api/runs/{runId}/artifacts` 查询截图和下载文件，按 `source_ref` 读取。内置失败截图由服务保存，其他文件由提供方保证可读。已登记录像时，通过 `GET /api/runs/{runId}/replay?step_no=2` 获取录像引用及相对起点的毫秒偏移。
 
-**评测**由王子毅调用任务执行入口，输入用例、目标、测试页入口和预期结果，记录实际结果、判定、运行编号及证据。批量评测对前端开放与否、接口路径和用例范围随 MVP 一起确认。Profile、参数化工作流及人工审批另按已确认范围补契约。
+**评测概览**使用 `GET /api/evaluations` 查询运行历史。执行成功率为 `succeeded / finished`，评测通过率为 `passed / evaluated`。分母为零显示「—」。`average_ms` 仅统计有耗时的已结束任务，无数据时为 null。失败分类见 `categories`，明细见 `items`。批量发起仍使用命令行，当前没有独立批次详情及成本查询接口。
+
+**回放与文件**使用已登记资源。回放接口返回 `offset_ms`，评测证据中对应 `recording_offset_ms`。失败截图可独立读取，真实录像播放、定位精度和下载文件在会话结束后的可访问性需用实际资源验收。
 
 ## 6. 评审与验收
 
