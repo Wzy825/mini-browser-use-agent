@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,8 +71,21 @@ func testHistory(t *testing.T, live bool) {
 	deps := Deps{Runs: runs.NewRunHandler(svc), History: repo}
 	url := "https://example.org/"
 	if live {
+		t.Setenv("MBA_ARTIFACTS_DIR", t.TempDir())
 		page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, "<title>Home</title><button onclick=\"document.title='Sales';this.innerText='Done'\">Details</button>")
+			if r.URL.Path == "/report.csv" {
+				w.Header().Set("Content-Type", "text/csv")
+				w.Header().Set("Content-Disposition", "attachment; filename=report.csv")
+				fmt.Fprint(w, "month,amount\n")
+				w.(http.Flusher).Flush()
+				if r.URL.Query().Get("case") == "0" {
+					time.Sleep(500 * time.Millisecond) // 让下载跨过首次目录扫描窗口
+				}
+				fmt.Fprintf(w, "2026-11,12%s\n", r.URL.Query().Get("case"))
+				return
+			}
+			fmt.Fprintf(w, `<title>Home</title><a href="/report.csv?case=%s" download
+				onclick="document.title='Sales';this.innerText='Done'">Details</a>`, r.URL.Query().Get("case"))
 		}))
 		defer page.Close()
 		url = page.URL
@@ -99,7 +115,8 @@ func testHistory(t *testing.T, live bool) {
 		getJSON(t, h, prefix+"/evaluation", 409, &problem)
 		if live && i == 0 {
 			var session browser.CreateSessionResp
-			postHistory(t, h, "/api/v1/sessions", browser.CreateSessionReq{RunID: id, ProjectID: "test", ClientRequestID: id, TimeoutMinutes: 2, StartURL: url}, 202, &session)
+			postHistory(t, h, "/api/v1/sessions", browser.CreateSessionReq{RunID: id, ProjectID: "test", ClientRequestID: id,
+				TimeoutMinutes: 2, StartURL: url, Viewport: browser.Viewport{W: 480, H: 320}}, 202, &session)
 			sid = session.SessionID
 			var pending runs.GetRunResponse
 			getJSON(t, h, "/runs/"+id, 200, &pending)
@@ -112,6 +129,9 @@ func testHistory(t *testing.T, live bool) {
 		msg := ""
 		for n := 1; n <= 2; n++ {
 			a := browser.Action{Type: "open", URL: url}
+			if live {
+				a.URL = fmt.Sprintf("%s?case=%d", url, i)
+			}
 			if n == 2 {
 				if failed {
 					target = "e99999"
@@ -182,6 +202,9 @@ func testHistory(t *testing.T, live bool) {
 			t.Fatal("terminal", err)
 		}
 	}
+	if live {
+		must(deps.Sessions.Stop(sid, "done"))
+	}
 	must(db.Close())
 	db, err = runs.OpenSQLite(path)
 	must(err)
@@ -207,7 +230,10 @@ func testHistory(t *testing.T, live bool) {
 		prefix := "/api/runs/" + id
 		var files struct{ Artifacts []evaluation.Artifact }
 		getJSON(t, h, prefix+"/artifacts", 200, &files)
-		if !live && i == 0 {
+		if live {
+			wantCSV := []string{"2026-11,120", "", "2026-11,122", "2026-11,123"}
+			checkChromeArtifacts(t, h, files.Artifacts, id, sid, ids[(i+1)%len(ids)], wantCSV[i])
+		} else if i == 0 {
 			if len(files.Artifacts) != 1 || files.Artifacts[0].SourceRef != "/files/report.csv" || files.Artifacts[0].StepNo != 2 {
 				t.Fatal(files)
 			}
@@ -272,6 +298,50 @@ func testHistory(t *testing.T, live bool) {
 	getJSON(t, h, "/api/runs/"+ids[0]+"/timeline", 500, &problem)
 	if problem.Code != "RUN_HISTORY_ERROR" {
 		t.Fatal(problem)
+	}
+}
+
+// 会话已停止、数据库已重开。同一会话的不同任务复用步号和下载文件名。
+func checkChromeArtifacts(t *testing.T, h http.Handler, files []evaluation.Artifact, id, sid, otherID, wantCSV string) {
+	t.Helper()
+	want := map[int][]evaluation.ArtifactKind{1: {evaluation.ArtifactScreenshot}}
+	if wantCSV != "" {
+		want[2] = []evaluation.ArtifactKind{evaluation.ArtifactScreenshot, evaluation.ArtifactDownload}
+	}
+	request := func(method, ref string, status int) *bytes.Buffer {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, ref, nil))
+		if w.Code != status {
+			t.Fatalf("%s %s: got %d, want %d", method, ref, w.Code, status)
+		}
+		return w.Body
+	}
+	for _, file := range files {
+		if file.ID == "" || file.RunID != id || file.SessionID != sid || !strings.HasPrefix(file.SourceRef, "/api/runs/"+id+"/artifacts/") {
+			t.Fatalf("产物归属不匹配: %+v", file)
+		}
+		kinds := want[file.StepNo]
+		idx := slices.Index(kinds, file.Kind)
+		if idx < 0 {
+			t.Fatalf("重复或意外产物: %+v", file)
+		}
+		want[file.StepNo] = slices.Delete(kinds, idx, idx+1)
+		request(http.MethodHead, file.SourceRef, 200)
+		body := request(http.MethodGet, file.SourceRef, 200)
+		if file.Kind == evaluation.ArtifactScreenshot {
+			if _, err := jpeg.Decode(body); err != nil {
+				t.Fatalf("第 %d 步截图不可读: %v", file.StepNo, err)
+			}
+		} else if body.String() != "month,amount\n"+wantCSV+"\n" {
+			t.Fatalf("下载内容错误: %q", body)
+		}
+		request(http.MethodGet, strings.Replace(file.SourceRef, "/runs/"+id+"/", "/runs/"+otherID+"/", 1), 404)
+	}
+	for step, missing := range want {
+		if len(missing) > 0 {
+			t.Fatalf("运行 %s 第 %d 步缺少产物: %v，实际 %+v", id, step, missing, files)
+		}
 	}
 }
 
@@ -353,6 +423,7 @@ func TestObserveOnly(t *testing.T) {
 	if os.Getenv("MBA_TEST_CHROME") != "1" {
 		t.Skip("设置 MBA_TEST_CHROME=1 启动真实浏览器")
 	}
+	t.Setenv("MBA_ARTIFACTS_DIR", t.TempDir())
 	ctx := t.Context()
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "<title>Home</title>")

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -47,12 +48,41 @@ func (s *Session) artifactRef(runID, kind, name string) string {
 
 // setupDownloads 建目录并开启 Chrome 下载行为。
 func (s *Session) setupDownloads(ctx context.Context) error {
-	dir := s.SessionArtifactsDir()
+	dir, err := filepath.Abs(s.SessionArtifactsDir())
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	s.cdp.On("Browser.downloadWillBegin", func(_ string, data json.RawMessage) {
+		var event struct{ GUID string }
+		if json.Unmarshal(data, &event) == nil && event.GUID != "" {
+			s.mu.Lock()
+			if s.downloads != nil {
+				s.downloads[event.GUID] = false
+			}
+			s.mu.Unlock()
+		}
+	})
+	s.cdp.On("Browser.downloadProgress", func(_ string, data json.RawMessage) {
+		var event struct{ GUID, State string }
+		if json.Unmarshal(data, &event) == nil && (event.State == "completed" || event.State == "canceled") {
+			s.mu.Lock()
+			if event.State == "canceled" {
+				delete(s.downloads, event.GUID)
+			} else if _, ok := s.downloads[event.GUID]; ok {
+				s.downloads[event.GUID] = true
+			}
+			s.mu.Unlock()
+		}
+	})
+	return s.setDownloadDir(ctx, dir)
+}
+
+func (s *Session) setDownloadDir(ctx context.Context, dir string) error {
 	if err := s.cdp.Call(ctx, "", "Browser.setDownloadBehavior", map[string]any{
-		"behavior":     "allow",
+		"behavior": "allow", "eventsEnabled": true,
 		"downloadPath": dir,
 	}, nil); err == nil {
 		return nil
@@ -63,24 +93,27 @@ func (s *Session) setupDownloads(ctx context.Context) error {
 	}, nil)
 }
 
-func (s *Session) snapshotDownloads() map[string]int64 {
-	out := map[string]int64{}
-	entries, err := os.ReadDir(s.SessionArtifactsDir())
+// 每个动作使用独立目录。超时后落盘的文件不能被下一步或另一次运行认领。
+func (s *Session) beginDownloads(ctx context.Context) (string, error) {
+	root, err := filepath.Abs(s.SessionArtifactsDir())
 	if err != nil {
-		return out
+		return "", err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if info, err := e.Info(); err == nil {
-			out[e.Name()] = info.Size()
-		}
+	dir, err := os.MkdirTemp(root, ".step-")
+	if err != nil {
+		return "", err
 	}
-	return out
+	if err := s.setDownloadDir(ctx, dir); err != nil {
+		os.Remove(dir)
+		return "", err
+	}
+	s.mu.Lock()
+	s.downloads = make(map[string]bool)
+	s.mu.Unlock()
+	return dir, nil
 }
 
-func scanNewFiles(dir string, before map[string]int64) (complete []string, partial bool) {
+func scanNewFiles(dir string) (complete []string, partial bool) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, false
@@ -90,9 +123,6 @@ func scanNewFiles(dir string, before map[string]int64) (complete []string, parti
 			continue
 		}
 		name := e.Name()
-		if _, ok := before[name]; ok {
-			continue
-		}
 		if strings.HasSuffix(name, ".crdownload") || strings.HasSuffix(name, ".tmp") {
 			partial = true
 			continue
@@ -103,24 +133,34 @@ func scanNewFiles(dir string, before map[string]int64) (complete []string, parti
 }
 
 // collectDownloads 动作后把新下载文件改成带步号的名字，生成 ArtifactRef。
-func (s *Session) collectDownloads(runID string, step int, before map[string]int64) []ArtifactRef {
-	dir := s.SessionArtifactsDir()
-
-	found, partial := scanNewFiles(dir, before)
-	for i := 0; i < 6 && !partial && len(found) == 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-		found, partial = scanNewFiles(dir, before)
-	}
-	if !partial && len(found) == 0 {
-		return nil
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for partial || len(found) == 0 {
-		if time.Now().After(deadline) {
+func (s *Session) collectDownloads(ctx context.Context, runID string, step int, dir string) []ArtifactRef {
+	// 下载事件能早于目录项出现。老版 Page 接口没有事件，仍检查临时文件。
+	start := time.Now()
+	var found []string
+	for {
+		s.mu.RLock()
+		count := len(s.downloads)
+		pending := false
+		for _, done := range s.downloads {
+			if !done {
+				pending = true
+				break
+			}
+		}
+		s.mu.RUnlock()
+		var partial bool
+		found, partial = scanNewFiles(dir)
+		if !pending && !partial && len(found) >= count && (len(found) > 0 || time.Since(start) >= 300*time.Millisecond) {
 			break
 		}
-		time.Sleep(150 * time.Millisecond)
-		found, partial = scanNewFiles(dir, before)
+		if time.Since(start) >= 5*time.Second {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	if len(found) == 0 {
 		return nil
@@ -136,7 +176,7 @@ func (s *Session) collectDownloads(runID string, step int, before map[string]int
 		uniq := strconv.FormatInt(time.Now().UnixNano(), 36)
 		newName := "dl_" + safeRunID(runID) + "_step" + strconv.Itoa(step) + "_" + uniq + "_" + safe
 		oldPath := filepath.Join(dir, safe)
-		newPath := filepath.Join(dir, newName)
+		newPath := filepath.Join(s.SessionArtifactsDir(), newName)
 		if _, err := os.Stat(newPath); err == nil {
 			continue // 不覆盖已存在产物
 		}

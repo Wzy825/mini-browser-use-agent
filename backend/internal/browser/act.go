@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 )
@@ -23,10 +24,15 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 		SessionID: s.ID,
 		StepNo:    req.StepNo,
 	}
-	before := s.snapshotDownloads()
+	dir, err := s.beginDownloads(ctx)
+	if err != nil {
+		resp.Status = ActFailed
+		resp.Error = NewActionError(ErrSessionNotReady, "无法准备本次操作的下载目录")
+		return resp, nil
+	}
+	defer os.Remove(dir) // 只移除本次创建的空目录，未完成的下载仍保留。
 
 	var out ActResp
-	var err error
 	switch req.Action.Type {
 	case ActionOpen:
 		out, err = s.actOpen(ctx, resp, req.Action)
@@ -41,8 +47,8 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 	if err != nil {
 		return out, err
 	}
-	// 下载产物（先于截图，避免把截图误认成下载）
-	if refs := s.collectDownloads(req.RunID, req.StepNo, before); len(refs) > 0 {
+	// 只归档当前动作的下载。
+	if refs := s.collectDownloads(ctx, req.RunID, req.StepNo, dir); len(refs) > 0 {
 		out.Artifacts = append(out.Artifacts, refs...)
 	}
 	// 成功动作的步骤截图（失败截图仍走 CaptureFailures/SQLite）
