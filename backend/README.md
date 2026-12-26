@@ -29,14 +29,16 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 ### 测评概览
 
-`GET /api/evaluations` 一次返回全部任务的轻量历史和汇总。前端在 `/evaluation` 按执行状态、测评结论和失败分类筛选并分页，筛选仅改变列表。正式服务按创建时间倒序返回，概览不含截图、错误原文或页面标题。
+`GET /api/evaluations` 一次返回所有未删除任务的轻量历史和汇总。前端在 `/evaluation` 按执行状态、测评结论和失败分类筛选并分页，筛选仅改变列表。正式服务按创建时间倒序返回，概览不含截图、错误原文或页面标题。
+
+`blocked` 需要区分等待和最终受阻。等待人工协助或审批时，列表项保留 `status: "blocked"`，并返回 `wait_reason`（`human` 或 `approval`，对应任务详情的 `waitReason`）。此时只计入任务总数，`passed` 和 `duration_ms` 均为 null，不返回 `category`。恢复后按最终结果统计一次。最终受阻时省略 `wait_reason`，归类为“执行受阻”，有有效时间记录时计入平均耗时，不计入标题评测通过率。
 
 | 指标 | 口径 |
 | --- | --- |
-| 任务总数 | `items.length`，含未结束任务。每项含 `run_id`、`status`、`passed`、`duration_ms`，可选 `goal`、`created_at`、`category` |
-| 执行成功率 | `succeeded / finished`。已结束包括 succeeded、failed、blocked |
+| 任务总数 | `items.length`，含未结束任务。每项含 `run_id`、`status`、`passed`、`duration_ms`，可选 `goal`、`created_at`、`wait_reason`、`category` |
+| 执行成功率 | `succeeded / finished`。已结束包括 succeeded、failed 和最终受阻的 blocked |
 | 测评通过率 | `passed / evaluated`。与单条标题评测一致，无法判定时条目的 `passed` 为 null，不计入分母。分母为零时两个比率均显示为“—” |
-| 平均执行耗时 | `average_ms` 为 `timed` 条有效记录的平均毫秒数。Go 收到运行中通知至收到终态通知，不含排队。无样本时为 null |
+| 平均执行耗时 | `average_ms` 为 `timed` 条有效记录的平均毫秒数。从首次进入运行中到最终结束，不含排队，包含中途等待时间。无样本时为 null |
 | 失败分类 | `categories` 按类别计数。执行失败按最终失败步骤的动作和错误码分类，无法定位时归入其他执行失败。受阻和标题不符各自单列，每条任务至多计一次 |
 
 SQLite 启动时增建 `run_execution_starts` 表和 `record_execution_start` 触发器，首次从 pending 变为 running 时保存起点。原有表及记录保留，无需回填。旧任务缺少起点、时间倒置以及演示模式的耗时为 null。回退旧版时可以保留新增对象。
@@ -94,7 +96,7 @@ Invoke-RestMethod "$run/evaluation"
 | 400 | `INVALID_STEP_NO` | 步号缺失、重复或格式、范围不正确 |
 | 404 | `RUN_NOT_FOUND` | 未找到运行，优先于步号检查 |
 | 404 | `REPLAY_NOT_FOUND` | 运行存在，但找不到录像或指定步骤 |
-| 409 | `EVALUATION_UNAVAILABLE` | 任务尚未成功或失败、创建时未设预期标题，或成功任务缺少实际标题。响应含 `run_id`、`status`、`message`，失败或受阻时附 `failure`（原因 `reason` 及可选的 `failed_step`、`evidence`），不返回通过判定 |
+| 409 | `EVALUATION_UNAVAILABLE` | 任务尚未成功或失败、创建时未设预期标题，或成功任务缺少实际标题。响应含 `run_id`、`status`、`message`，不返回通过判定。等待人工协助或审批时附 `wait_reason`，仅执行失败或最终受阻时附 `failure`（原因 `reason` 及可选的 `failed_step`、`evidence`） |
 | 500 | `INVALID_REPLAY_DATA` | 录像或步骤时间缺失，或步骤早于录像开始 |
 | 500 | `ENCODING_FAILED` | 响应无法编码为 JSON |
 | 500 | `RUN_HISTORY_ERROR` | 运行记录读写失败 |

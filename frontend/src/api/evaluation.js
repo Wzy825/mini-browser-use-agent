@@ -48,7 +48,7 @@ const evaluationApi = runsApi.injectEndpoints({
           if (section === 'evaluation' && error.response?.status === 409 &&
             body?.code === 'EVALUATION_UNAVAILABLE' && body.run_id === runId) {
             return { data: {
-              run_id: runId, status: body.status, passed: null, unavailable: body.message,
+              run_id: runId, status: body.status, wait_reason: body.wait_reason, passed: null, unavailable: body.message,
               reason: body.failure?.reason, failed_step: body.failure?.failed_step, evidence: body.failure?.evidence,
             } }
           }

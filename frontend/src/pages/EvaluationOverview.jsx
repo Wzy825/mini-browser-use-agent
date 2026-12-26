@@ -2,16 +2,24 @@ import { Alert, Button, Empty, Pagination, Skeleton } from 'antd'
 import { ChevronRight, RefreshCw } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useGetEvaluationOverviewQuery } from '../api/evaluation'
+import { isWaitingRun } from '../constants/runControl'
 
-const statuses = { pending: '启动中', running: '运行中', paused: '已暂停', blocked: '执行受阻', succeeded: '执行成功', failed: '执行失败', canceled: '已停止' }
+const statuses = {
+  pending: '启动中', running: '运行中', paused: '已暂停', human: '等待人工协助', approval: '等待审批',
+  blocked: '执行受阻', succeeded: '执行成功', failed: '执行失败', canceled: '已停止',
+}
 const results = { true: '通过', false: '未通过', null: '未评测' }
 const pageSize = 10
 const date = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 })
 
-export function ExecutionStatus({ status }) {
-  return <span className={`status-badge status-badge--${status}`}>{statuses[status] || status}</span>
+function statusKey({ status, wait_reason: waitReason }) {
+  return isWaitingRun({ status, waitReason }) ? waitReason : status
+}
+
+export function ExecutionStatus({ run }) {
+  return <span className={`status-badge status-badge--${run.status}`}>{statuses[statusKey(run)] || run.status}</span>
 }
 
 function rate(count, total) {
@@ -50,7 +58,7 @@ function History({ data }) {
   const status = params.get('status') || ''
   const verdict = params.get('verdict') || ''
   const category = params.get('category') || ''
-  const filtered = data.items.filter(row => (!status || row.status === status) &&
+  const filtered = data.items.filter(row => (!status || statusKey(row) === status) &&
     (!verdict || String(row.passed) === verdict) && (!category || row.category === category))
   const lastPage = Math.max(1, Math.ceil(filtered.length / pageSize))
   const page = Math.min(lastPage, Math.max(1, parseInt(params.get('page'), 10) || 1))
@@ -107,7 +115,7 @@ function History({ data }) {
                   <tr key={row.run_id}>
                     <td>{row.goal || row.run_id}{row.goal && <small>{row.run_id}</small>}</td>
                     <td>{row.created_at ? date.format(new Date(row.created_at)) : '—'}</td>
-                    <td><ExecutionStatus status={row.status} /></td>
+                    <td><ExecutionStatus run={row} /></td>
                     <td data-result={String(row.passed)}>{results[row.passed]}</td>
                     <td data-label="耗时">{duration(row.duration_ms)}</td>
                     <td data-label="原因">{row.category || '—'}</td>

@@ -109,7 +109,9 @@ func replay(w http.ResponseWriter, r *http.Request, run evaluation.RunSnapshot) 
 func evaluate(w http.ResponseWriter, _ *http.Request, run evaluation.RunSnapshot) {
 	if reason := run.UnavailableReason(); reason != "" {
 		body := map[string]any{"code": "EVALUATION_UNAVAILABLE", "message": reason, "run_id": run.RunID, "status": run.Status}
-		if run.Status == "failed" || run.Status == "blocked" {
+		if wait := run.ActiveWait(); wait != "" {
+			body["wait_reason"] = wait
+		} else if run.Status == "failed" || run.Status == "blocked" {
 			body["failure"] = run.ExecutionFailure()
 		}
 		writeJSON(w, http.StatusConflict, body)
