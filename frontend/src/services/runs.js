@@ -7,6 +7,13 @@ import * as runsMock from '../mocks/runs'
 //读取环境变量，判断是否使用模拟数据
 const useMock = import.meta.env.VITE_USE_MOCK === 'true'
 
+export function decideApproval(params) {
+    if (useMock || /^(mock|demo)_/.test(params.runId)) {
+        throw new Error('模拟任务不能提交真实审批。')
+    }
+    return runsApi.decideApproval(params)
+}
+
 //创建任务
 export function createRun(params, mockSettings) {
     if(useMock) {

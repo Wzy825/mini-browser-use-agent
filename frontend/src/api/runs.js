@@ -38,6 +38,16 @@ export async function submitRunAction(runId, action) {
 
     return response.data
 }
-//调用实例：
-//await submitRunAction('run_001', 'pause')
-//await submitRunAction('run_001', 'resume')
+export async function decideApproval({ runId, approvalId, decision, reason }) {
+    const body = { decision }
+    if (decision === 'reject' && reason?.trim()) body.reason = reason.trim()
+    const { data, status } = await http.post(
+        `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
+        body,
+    )
+    if (status !== 202 || data?.accepted !== true || data.status !== 'accepted' ||
+        data.runId !== runId || data.action !== decision || !data.requestId) {
+        throw new Error('审批回执异常，请核对最新任务状态。')
+    }
+    return data
+}

@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
+import RunDuration from '../components/RunDuration'
 import BrowserPreview from '../components/BrowserPreview'
 import useTakeover from '../hooks/useTakeover'
 import ApprovalPanel from '../components/ApprovalPanel'
+import RunApproval from '../components/RunApproval'
 import { approvalFields, approvalMessages } from '../mocks/approvals'
 import { Link, useParams } from 'react-router-dom'
 import RunStatusBadge from '../components/RunStatusBadge'
 import { POLLING_STATUSES } from '../constants/runStatus'
 import { isTerminalRun } from '../constants/runControl'
 import './RunDetailPage.css'
-import { runsApi, useGetRunQuery } from '../api/runsApi'
+import { runsApi, useGetRunsQuery, useGetRunQuery } from '../api/runsApi'
 import { Button, Space, Divider, Modal } from 'antd'
 import { Pause, Square, Play, Hand, Undo2} from 'lucide-react'
 
@@ -36,6 +38,11 @@ export default function RunDetailPage() {
   const [previewExample, setPreviewExample] = useState('current')
   // 模拟只用于本地样例；真实会话必须通过 HTTP + 当前 WS 租约确认。
   const isMockRun = import.meta.env.VITE_USE_MOCK === 'true' || runId.startsWith('demo_') || runId.startsWith('mock_')
+  // 当前详情接口缺少创建参数，按编号复用任务列表缓存。
+  const { item } = useGetRunsQuery(undefined, {
+    skip: isMockRun || !run || Boolean(run.goal && run.startUrl && run.createdAt),
+    selectFromResult: ({ data }) => ({ item: data?.items.find(row => row.runId === runId) }),
+  })
   const realControl = !isMockRun && previewExample === 'current'
   const takeover = useTakeover({runId, run, refetch, enabled: realControl, stale: Boolean(error)})
   const [isControlling, setIsControlling] = useState(false)
@@ -68,6 +75,8 @@ export default function RunDetailPage() {
   }
 
   // 默认展示任务查询结果；切换样例时只替换传给预览组件的数据。
+  const goal = run.goal || item?.goal || run.result?.goal || '浏览器任务'
+  const startUrl = run.startUrl || item?.startUrl || run.result?.start_url
   let previewSession = run.session
   // Agent 受阻不代表浏览器启动失败。
   const blocked = run.status === 'blocked'
@@ -76,7 +85,7 @@ export default function RunDetailPage() {
   const waitingApproval = blocked && run.waitReason === 'approval'
   const terminal = isTerminalRun(run)
   const blockedReason = waitingHuman ? 'Agent 正在等待人工协助，请接管浏览器后再继续。'
-    : waitingApproval ? run.approval?.description || 'Agent 正在等待审批，审批功能尚未对接。'
+    : waitingApproval ? run.approval?.description || 'Agent 正在等待审批。'
     : reason && reason !== 'blocked'
     ? reason
     : run.result?.outputs?.at(-1)?.summary || '任务执行受阻，请查看执行步骤。'
@@ -121,15 +130,14 @@ export default function RunDetailPage() {
         {/* 左侧：任务标题、状态、运行时间 */}
         <div className="run-heading-info">
 
-          <h1>Mini Browser Use Agent</h1>
+          <h1 title={goal}>{goal}</h1>
 
           <RunStatusBadge status={run.status} waitReason={run.waitReason} />
 
           {/* 垂直分割线 */}
           <Divider orientation="vertical" />
 
-          {/* 暂时使用静态时间 */}
-          <span className="run-duration">已运行 02:37</span>
+          <RunDuration key={runId} runId={runId} createdAt={run.createdAt || item?.createdAt} terminal={terminal} mock={isMockRun} />
 
         </div>
 
@@ -154,7 +162,7 @@ export default function RunDetailPage() {
 
 </header>
       {run.pendingAction && <p role="status">已受理{actionLabels[run.pendingAction] || run.pendingAction}请求，等待 Agent 确认…</p>}
-      {takeover.controlError && <p role="alert" className="inline-error">{takeover.controlError}</p>}
+      {!terminal && takeover.controlError && <p role="alert" className="inline-error">{takeover.controlError}</p>}
 
       {/* 产品方案：浏览器为左侧主工作区，右侧展示任务和进度。 */}
       <div className="run-workspace">
@@ -172,9 +180,13 @@ export default function RunDetailPage() {
           runStatus={previewExample === 'current' ? run.status : undefined}
           waitReason={previewExample === 'current' ? run.waitReason : undefined}
           onDisconnect={previewExample === 'current' && !isMockRun ? refetch : undefined}
-          address={previewExample === 'current' ? run.startUrl : undefined} />
+          address={previewExample === 'current' ? startUrl : undefined} />
         <aside className="run-information" aria-label="任务信息">
-          {realControl && (
+          {realControl && waitingApproval && (
+            <RunApproval key={JSON.stringify([runId, run.approval?.approvalId])}
+              run={run} disabled={Boolean(error) || takeover.busy} />
+          )}
+          {realControl && !waitingApproval && (
             <section aria-label="人工接管">
               <Button type={takeover.controlling ? 'default' : 'primary'}
                 size="large" block loading={['taking', 'releasing'].includes(takeover.phase) || ['takeover', 'release'].includes(run.pendingAction)}
@@ -200,7 +212,7 @@ export default function RunDetailPage() {
               {isControlling ? '归还控制权（模拟）':'人工接管（模拟）'}
             </Button>
           )}
-          {import.meta.env.DEV && (
+          {import.meta.env.DEV && !realControl && (
             <details className="run-information-section approval-demo">
               <summary>审批样例（仅预览）</summary>
               <ApprovalPanel messages={approvalMessages} fields={approvalFields} />
@@ -208,7 +220,7 @@ export default function RunDetailPage() {
           )}
           <section className="run-information-section">
             <p className="section-eyebrow">任务</p>
-            <h2>{run.goal || '浏览器任务'}</h2>
+            <h2>{goal}</h2>
             <dl className="run-metadata">
               <dt>运行编号</dt><dd>{run.runId}</dd>
               {!isMockRun && 
@@ -217,7 +229,7 @@ export default function RunDetailPage() {
                   <dd><Link to={`/evaluation?runId=${encodeURIComponent(runId)}`}>查看本次测评</Link></dd>
                 </>
               }
-              <dt>测试页地址</dt><dd>{run.startUrl || '未记录'}</dd>
+              <dt>起始地址</dt><dd>{startUrl || '未记录'}</dd>
             </dl>
           </section>
           <section className="run-information-section">
@@ -225,7 +237,7 @@ export default function RunDetailPage() {
             {/* 暂无总步数时不伪造百分比。 */}
             {run.steps.length === 0 ? <div className="steps-empty"><span className="waiting-dot" /><p>暂无执行步骤</p></div> : <ol className="step-list">{run.steps.map(step => <li key={step.step}><strong>{step.summary || step.action}</strong><small>步骤 {step.step} · {step.status}</small></li>)}</ol>}
           </section>
-          <section className="run-information-section preview-samples">
+          {isMockRun && import.meta.env.DEV && <section className="run-information-section preview-samples">
         <label htmlFor="preview-example">联调样例 · 预览状态</label>
         <select
           id="preview-example"
@@ -238,7 +250,7 @@ export default function RunDetailPage() {
           <option value="ready">会话就绪</option>
           <option value="failed">启动失败</option>
         </select>
-          </section>
+          </section>}
         </aside>
       </div>
     </main>

@@ -1,6 +1,7 @@
 import { createRun, listRuns } from './runs.js'
 
-// 仅以当前后端的内置模板契约作为页面预览数据，不代表已接入真实接口。
+import { validateWorkflowParameters } from '../api/workflowRequests.js'
+
 export const workflowTemplates = [{
   workflowId: 'page-title',
   name: '读取网页标题',
@@ -9,19 +10,6 @@ export const workflowTemplates = [{
     { name: 'expectedTitle', type: 'string', default: '', required: false },
   ],
 }]
-
-export function validateWorkflowParameters(values) {
-  const startUrl = String(values.startUrl ?? '').trim()
-  const expectedTitle = String(values.expectedTitle ?? '').trim()
-  if (!startUrl) throw new Error('请输入起始网页地址')
-  try {
-    const url = new URL(startUrl)
-    if (!/^https?:\/\//i.test(startUrl) || !url.hostname || /\s/.test(startUrl)) throw new Error()
-  } catch {
-    throw new Error('请输入有效的 http 或 https 网页地址')
-  }
-  return { startUrl, ...(expectedTitle ? { expectedTitle } : {}) }
-}
 
 export async function createMockWorkflowRun(workflowId, values) {
   if (workflowId !== 'page-title') throw new Error('工作流不存在')
