@@ -40,7 +40,8 @@ func (r *SQLiteRunRepository) EvaluationHistory(ctx context.Context) ([]evaluati
 	for rows.Next() {
 		var c evaluation.TitleCase
 		var goal, created string
-		var started, updated, problem sql.NullString
+		var started, updated *string
+		var problem sql.NullString
 		var last evaluation.StepEvent
 		if err := rows.Scan(&c.RunID, &goal, &c.Status, &c.WaitReason, &created, &started, &updated,
 			&c.Expected, &c.Actual, &last.Status, &last.Action, &problem); err != nil {
@@ -58,19 +59,9 @@ func (r *SQLiteRunRepository) EvaluationHistory(ctx context.Context) ([]evaluati
 			return nil, fmt.Errorf("parse created_at: %w", err)
 		}
 		item.Goal, item.CreatedAt = goal, &at
-		if started.Valid && updated.Valid && item.WaitReason == "" && isTerminalStatus(RunStatus(c.Status)) {
-			begin, err := time.Parse(time.RFC3339Nano, started.String)
-			if err != nil {
-				return nil, fmt.Errorf("parse started_at: %w", err)
-			}
-			end, err := time.Parse(time.RFC3339Nano, updated.String)
-			if err != nil {
-				return nil, fmt.Errorf("parse updated_at: %w", err)
-			}
-			if !begin.Before(at) && !end.Before(begin) {
-				ms := end.Sub(begin).Milliseconds()
-				item.DurationMS = &ms
-			}
+		item.DurationMS, err = executionDuration(c, at, started, updated)
+		if err != nil {
+			return nil, err
 		}
 		items = append(items, item)
 	}
@@ -86,4 +77,24 @@ func (r *SQLiteRunRepository) EvaluationHistory(ctx context.Context) ([]evaluati
 		return a.CreatedAt.After(*b.CreatedAt)
 	})
 	return items, nil
+}
+
+// 从首次领取到最终结束，不含排队。缺少起点或时间倒置时不能用 0 代替。
+func executionDuration(c evaluation.TitleCase, created time.Time, started, updated *string) (*int64, error) {
+	if started == nil || updated == nil || c.ActiveWait() != "" || !isTerminalStatus(RunStatus(c.Status)) {
+		return nil, nil
+	}
+	begin, err := time.Parse(time.RFC3339Nano, *started)
+	if err != nil {
+		return nil, fmt.Errorf("parse started_at: %w", err)
+	}
+	end, err := time.Parse(time.RFC3339Nano, *updated)
+	if err != nil {
+		return nil, fmt.Errorf("parse updated_at: %w", err)
+	}
+	if begin.Before(created) || end.Before(begin) {
+		return nil, nil
+	}
+	ms := end.Sub(begin).Milliseconds()
+	return &ms, nil
 }

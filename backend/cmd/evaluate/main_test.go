@@ -33,9 +33,9 @@ func TestBatch(t *testing.T) {
 		case "/runs/r3":
 			fmt.Fprint(w, `{"runId":"r3","status":"running"}`)
 		case "/api/runs/r1/evaluation":
-			fmt.Fprint(w, `{"run_id":"r1","status":"succeeded","expected":"A","actual":"A","passed":true}`)
+			fmt.Fprint(w, `{"run_id":"r1","status":"succeeded","expected":"A","actual":"A","passed":true,"duration_ms":0}`)
 		case "/api/runs/r2/evaluation":
-			fmt.Fprint(w, `{"run_id":"r2","status":"failed","expected":"A","passed":false,"reason":"timeout","failed_step":2,
+			fmt.Fprint(w, `{"run_id":"r2","status":"failed","expected":"A","passed":false,"duration_ms":1501,"reason":"timeout","failed_step":2,
 				"evidence":{"action":"click","error_code":"timeout","screenshot_id":"a2","screenshot":"/fail.png","recording_ref":"/run.mp4","recording_offset_ms":0}}`)
 		default:
 			http.NotFound(w, r)
@@ -60,6 +60,31 @@ func TestBatch(t *testing.T) {
 		}
 	}
 	checkEvidence(report)
+	checkStats := func(report evaluation.Summary, total int) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := writeReport(&buf, report, total); err != nil {
+			t.Fatal(err)
+		}
+		var stats struct {
+			Timed      int
+			AverageMS  *float64
+			Categories map[string]int
+			Results    []struct {
+				DurationMS *int64 `json:"duration_ms"`
+			}
+		}
+		if err := json.Unmarshal(buf.Bytes(), &stats); err != nil {
+			t.Fatal(err)
+		}
+		if stats.Timed != 2 || stats.AverageMS == nil || *stats.AverageMS != 750.5 ||
+			len(stats.Categories) != 1 || stats.Categories["点击超时"] != 1 ||
+			len(stats.Results) != 2 || stats.Results[0].DurationMS == nil || *stats.Results[0].DurationMS != 0 ||
+			stats.Results[1].DurationMS == nil || *stats.Results[1].DurationMS != 1501 {
+			t.Fatalf("批量报告丢失耗时或分类: %s", buf.String())
+		}
+	}
+	checkStats(report, 2)
 	if _, err := batch(ctx, api.URL, []runs.CreateRunRequest{c}, 100*time.Millisecond, time.Second); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
@@ -91,6 +116,7 @@ func TestBatch(t *testing.T) {
 		t.Fatal(buf.String())
 	}
 	checkEvidence(out.Summary)
+	checkStats(report, 4)
 }
 
 func TestWriteReport(t *testing.T) {

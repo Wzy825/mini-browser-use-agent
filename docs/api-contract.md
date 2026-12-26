@@ -30,6 +30,8 @@ React 通过 Axios 调 Go HTTP API。任务详情路由为 `/runs/:runId`，浏�
 
 `GET /api/evaluations` 汇总未删除的任务。若任务详情为 `blocked` 且 `waitReason` 为 `human` 或 `approval`，概览条目和单次评测的 409 响应保留 `status: "blocked"` 并附 `wait_reason`。等待期间只计入任务总数，不计入 `finished`、失败分类或耗时统计，单次评测不附 `failure`。恢复后按最终结果统计一次。最终受阻的 `blocked` 无 `wait_reason`，计入 `finished` 和“执行受阻”分类，有有效耗时才参与平均，单次评测返回 409 并附 `failure`。两种 `blocked` 均不参与标题评测通过率计算。
 
+单次评测的 200 响应可带 `duration_ms`，与概览使用同一执行耗时，单位为毫秒。计时从首次进入运行态开始，包含中途等待，不含排队。零为有效值，时间缺失或倒置时省略。批量命令在 `Results` 中保留该值，按本批已有判定汇总 `Timed`、`AverageMS` 和失败分类 `Categories`。
+
 执行失败或最终受阻时，仅当按步号排序的最后一步也失败，才关联 `failed_step` 和 `evidence`。200 响应将证据放在顶层，409 响应放在 `failure` 中。标题不符、没有步骤或末步成功时均不关联失败证据。
 
 | `evidence` 字段 | 取值规则 |
