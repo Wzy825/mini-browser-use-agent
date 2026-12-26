@@ -192,8 +192,8 @@ export default function CreateRunPanel({ initialGoal, onClose }) {
         <div>
           <TaskSwitch name="record" icon={SquarePlay} label={useMock ? '保存录像（模拟）' : '保存录像（暂未接入）'}
             description={useMock ? '记录任务执行过程，便于回放与复盘' : '录像设置暂不随任务提交'} disabled={!useMock} defaultChecked={useMock} />
-          <TaskSwitch name="confirmSensitive" icon={ShieldCheck} label="点击前人工确认"
-            description={useMock ? '模拟确认设置' : '开启后每次点击前请求审批；关闭后敏感点击仍可能需要审批。真实审批页面暂未接入。'}
+          <TaskSwitch name="confirmSensitive" icon={ShieldCheck} label="所有点击前都需确认"
+            description={useMock ? '仅模拟此设置，不触发真实审批。' : '关闭后，Agent 点击「提交」「删除」「支付」等指定按钮时仍需确认。'}
             defaultChecked={useMock} />
         </div>
         {error && <p className="inline-error" role="alert">{error}</p>}
