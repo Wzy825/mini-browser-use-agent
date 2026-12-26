@@ -1,5 +1,5 @@
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react'
-import { createRun, getRun, submitRunAction, fetchRuns, deleteRun } from '../services/runs'
+import { createRun, getRun, submitRunAction, fetchRuns, deleteRun, decideApproval } from '../services/runs'
 
 // 兼容后端返回的错误字符串和 Mock 返回的错误对象。
 function requestError(error) {
@@ -54,6 +54,18 @@ export const runsApi = createApi({
                     return { error: requestError(error) }
                 }
             }
+        }),
+
+        decideApproval: builder.mutation({
+            async queryFn(params) {
+                try {
+                    return { data: await decideApproval(params) }
+                } catch (error) {
+                    return { error: requestError(error) }
+                }
+            },
+            // 冲突或响应丢失时也要重新查询，避免继续用旧审批单。
+            invalidatesTags: (_, __, { runId }) => [{ type: 'Run', id: runId }, 'RunList'],
         }),
 
         // 删除成功时响应为空，使用 null 表示 mutation 正常完成。
@@ -124,5 +136,6 @@ export const {
     useGetRunsQuery,
     useCreateRunMutation,
     useSubmitRunActionMutation,
+    useDecideApprovalMutation,
     useDeleteRunMutation
 } = runsApi

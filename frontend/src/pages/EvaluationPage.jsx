@@ -4,6 +4,7 @@ import { Alert, Button, Descriptions, Empty, Input, InputNumber, Table, Tabs, Ta
 import { ArrowLeft } from 'lucide-react'
 import EvaluationOverview, { ExecutionStatus } from './EvaluationOverview'
 import { useGetRunReportQuery } from '../api/evaluation'
+import { screenshotUrl } from '../api/screenshotUrl.js'
 import './EvaluationPage.css'
 
 const sections = [
@@ -13,11 +14,7 @@ const sections = [
   { key: 'replay', label: '回放定位' },
 ]
 
-function screenshotUrl(runId, step, ref) {
-  if (!Number.isInteger(step) || step < 1) return null
-  const path = `/api/runs/${encodeURIComponent(runId)}/artifacts/screenshots/${step}`
-  return ref === path ? path : null
-}
+
 
 function ScreenshotLink({ href, step }) {
   return (
@@ -110,7 +107,7 @@ function Report({ runId }) {
             { title: '步骤', render: (_, row) => row.step_no ?? '—' },
             { title: '截图', render: (_, row) => {
               const href = row.kind === 'screenshot' && row.run_id === runId &&
-                screenshotUrl(runId, row.step_no, row.source_ref)
+                screenshotUrl(runId, row.step_no, row.source_ref, row.session_id)
               return href ? <ScreenshotLink href={href} step={row.step_no} /> : '—'
             } },
             { title: '会话编号', dataIndex: 'session_id' },
