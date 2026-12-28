@@ -23,10 +23,37 @@ export function allowsRunAction(run, action) {
   }
 }
 
+function matchesReadySession(run, sessionId) {
+  return Boolean(sessionId && run?.session?.sessionId === sessionId && run.session.status === 'ready')
+}
+
 export function isTakeoverConfirmed(run, sessionId) {
-  return Boolean(sessionId && run?.session?.sessionId === sessionId && run.session.status === 'ready' &&
+  return Boolean(matchesReadySession(run, sessionId) &&
     run.status === 'paused' && run.waitReason === 'takeover' && run.controlOwner === 'human' &&
     run.canControl === true && !run.pendingAction)
+}
+
+const busyPhases = ['taking', 'releasing', 'pausing', 'resuming', 'stopping']
+
+// 只派生本次渲染的权限。任务暂停可跨刷新保留，租约只能属于当前连接。
+export function getControlPermissions({ run, channel, enabled, stale, phase }) {
+  const confirmed = isTakeoverConfirmed(run, run?.session?.sessionId)
+  const localBusy = busyPhases.includes(phase)
+  const busy = localBusy || Boolean(run?.pendingAction)
+  const idle = !stale && !busy
+  const ready = Boolean(enabled && idle && channel?.available &&
+    matchesReadySession(run, channel.sessionId))
+  const canRelease = ready && confirmed && Boolean(channel.held)
+  const canResume = ready && confirmed && !channel.held
+
+  return {
+    confirmed, localBusy, busy, canRelease, canResume,
+    controlling: canRelease && phase === 'held',
+    canTake: canResume || (ready && !channel.held && allowsRunAction(run, 'takeover')),
+    canPause: idle && !channel?.held && allowsRunAction(run, 'pause'),
+    canResumeOrdinary: idle && !channel?.held && allowsRunAction(run, 'resume'),
+    canStop: idle && allowsRunAction(run, 'stop'),
+  }
 }
 
 export function isActionConfirmed(run, action) {

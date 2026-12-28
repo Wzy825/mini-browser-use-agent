@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createControlChannel, takeControl, returnControl } from '../src/api/controlChannel.js'
 import { position, modifiers } from '../src/hooks/useRemoteInput.js'
+import { getControlPermissions } from '../src/constants/runControl.js'
 
 function fixture() {
   const events = []
@@ -9,6 +10,59 @@ function fixture() {
   return { channel, events }
 }
 const input = {type: 'keyboard', action: 'down', key: 'a', code: 'KeyA', modifiers: 0}
+
+const pausedRun = {
+  status: 'paused', waitReason: 'takeover', controlOwner: 'human', canControl: true,
+  session: { sessionId: 's1', status: 'ready' },
+}
+const permissions = (channel, changes = {}) => getControlPermissions({
+  run: pausedRun, channel, enabled: true, stale: false, phase: 'held', ...changes,
+})
+const taken = { type: 'control', action: 'taken', holder: 'human:u1', conn: 'c1' }
+
+test('刷新后只允许用户主动重新接管或继续，普通暂停走普通恢复', () => {
+  const { channel, events } = fixture()
+  const view = permissions(channel, { phase: 'idle' })
+  assert.equal(view.controlling, false)
+  assert.equal(view.canTake, true)
+  assert.equal(view.canResume, true)
+  assert.equal(view.canResumeOrdinary, false)
+  const ordinary = permissions(channel, { run: { status: 'paused', session: pausedRun.session } })
+  assert.equal(ordinary.canResumeOrdinary, true)
+  assert.equal(ordinary.canResume, false)
+  assert.deepEqual(events, [])
+})
+
+test('终态优先于迟到的 taken，会话不匹配或操作未结束时也禁止输入', async () => {
+  const { channel } = fixture()
+  const request = channel.takeover('u1')
+  const ended = { ...pausedRun, status: 'succeeded' }
+  channel.handle(taken)
+  await request
+  assert.equal(permissions(channel).controlling, true)
+  for (const changes of [
+    { run: ended }, { stale: true }, { phase: 'taking' }, { phase: 'releasing' },
+    { run: { ...pausedRun, pendingAction: 'stop' } },
+    { run: { ...pausedRun, session: { sessionId: 's2', status: 'ready' } } },
+    { run: { ...pausedRun, session: { sessionId: 's1', status: 'closed' } } },
+  ]) assert.equal(permissions(channel, changes).controlling, false)
+})
+
+test('失焦 reset 保留租约，断线后再次 reset 不写入旧连接', async () => {
+  const { channel, events } = fixture()
+  const request = channel.takeover('u1')
+  channel.handle(taken)
+  await request
+  const reset = { type: 'input', action: 'reset' }
+  channel.sendInput(input)
+  assert.equal(channel.sendInput(reset), true)
+  assert.equal(permissions(channel).controlling, true)
+  channel.close()
+  assert.equal(channel.sendInput(reset), false)
+  assert.equal(permissions(channel).controlling, false)
+  assert.equal(permissions(channel).canResume, false)
+  assert.equal(events.length, 3)
+})
 
 test('同一连接的 taken 回执之前不发送键鼠，归还时先 reset 后 release', async () => {
   const {channel, events} = fixture()

@@ -2,10 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import http from '../api/http'
 import { takeControl, returnControl } from '../api/controlChannel'
 import { useSubmitRunActionMutation } from '../api/runsApi'
-import { allowsRunAction, isActionConfirmed, isTakeoverConfirmed, waitForRunControl } from '../constants/runControl'
+import { getControlPermissions, isActionConfirmed, isTakeoverConfirmed, waitForRunControl } from '../constants/runControl'
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-const busyPhases = ['taking', 'releasing', 'pausing', 'resuming', 'stopping']
 
 // 每个标签页使用独立联调标识，不作为身份认证依据。
 function controlUserId() {
@@ -36,23 +35,10 @@ export default function useTakeover({ runId, run, refetch, enabled, stale }) {
   // 路由切换、卸载时取消后续操作；不在断线或卸载时自动恢复 Agent。
   useEffect(() => () => { operation.current = null }, [scope])
 
-  const sessionId = run?.session?.sessionId
-  const ready = enabled && !stale && channel?.available && channel.sessionId === sessionId &&
-    run?.session?.status === 'ready'
-  const confirmed = isTakeoverConfirmed(run, sessionId)
-  const held = Boolean(ready && channel?.held && confirmed)
-  const localBusy = busyPhases.includes(phase)
-  const busy = localBusy || Boolean(run?.pendingAction)
-  const controlling = held && phase === 'held' && !busy
-  const idle = !stale && !busy
-  const canTake = Boolean(ready && idle && !channel?.held &&
-    (allowsRunAction(run, 'takeover') || confirmed))
-  const canRelease = Boolean(held && idle)
-  // 断线后重新连接仅观看；显式请求才可以再次申请租约或在确认已归还后恢复。
-  const canResume = Boolean(ready && confirmed && !channel?.held && idle)
-  const canPause = idle && !channel?.held && allowsRunAction(run, 'pause')
-  const canResumeOrdinary = idle && !channel?.held && allowsRunAction(run, 'resume')
-  const canStop = idle && allowsRunAction(run, 'stop')
+  const {
+    confirmed, localBusy, busy, controlling, canTake, canRelease, canResume,
+    canPause, canResumeOrdinary, canStop,
+  } = getControlPermissions({ run, channel, enabled, stale, phase })
 
   const controlError = errorEntry?.scope === scope && errorEntry.value
     ? errorEntry.value : !busy && run?.controlError?.reason || ''
