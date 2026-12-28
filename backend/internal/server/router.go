@@ -81,6 +81,9 @@ func NewRouter(deps ...Deps) *gin.Engine {
 	if d.History != nil {
 		lookup = d.History.EvaluationSnapshot
 		history = d.History.EvaluationHistory
+		if d.Sessions != nil {
+			d.Sessions.SetRecordingSink(d.archiveRecording)
+		}
 	} else {
 		if d.Evaluations == nil {
 			d.Evaluations = &evaluation.RunStore{}

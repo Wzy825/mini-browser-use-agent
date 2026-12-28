@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>报表首页</title>
+  <style>
+    body { margin: 0; background: #f4f6fa; color: #17283e; font: 16px/1.6 system-ui, sans-serif; }
+    main { max-width: 32rem; margin: 8vh auto; padding: 24px; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    button { padding: 10px 20px; border: 0; border-radius: 6px; background: #1958ae; color: white; font: inherit; cursor: pointer; }
+    button:hover { background: #134489; }
+    button:focus-visible { outline: 3px solid #1958ae; outline-offset: 3px; }
+    button:active { background: #0d326a; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>报表首页</h1>
+    <p>2026 年 11 月销售报表</p>
+    <button type="button">查看详情</button>
+  </main>
+  <script>
+    const button = document.querySelector('button')
+    button.addEventListener('click', () => {
+      document.title = '销售概览'
+      document.querySelector('h1').textContent = document.title
+      document.querySelector('p').textContent = '2026 年 11 月共完成 120 笔订单。'
+      button.hidden = true
+    })
+  </script>
+</body>
+</html>
