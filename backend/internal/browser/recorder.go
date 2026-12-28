@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -50,26 +51,28 @@ func (s *Session) recordingLoop() {
 	tk := time.NewTicker(time.Second / recordingFPS)
 	defer tk.Stop()
 	total := 0
-	for {
+	// 立即采集首帧。只读任务可能在第一个 250 ms 的采样周期内就结束。
+	for s.State() == SessionRunning {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		jpg, err := s.CaptureScreenshot(ctx)
+		cancel()
+		if err == nil && len(jpg) > 0 {
+			if total+len(jpg) >= recordingMaxBytes {
+				return
+			}
+			s.recMu.Lock()
+			s.recFrames = append(s.recFrames, jpg)
+			full := len(s.recFrames) >= recordingMaxFrames
+			s.recMu.Unlock()
+			total += len(jpg)
+			if full {
+				return
+			}
+		}
 		select {
 		case <-s.recStop:
 			return
 		case <-tk.C:
-			if s.State() != SessionRunning {
-				return
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			jpg, err := s.CaptureScreenshot(ctx)
-			cancel()
-			if err != nil || len(jpg) == 0 {
-				continue
-			}
-			s.recMu.Lock()
-			if len(s.recFrames) < recordingMaxFrames && total+len(jpg) < recordingMaxBytes {
-				s.recFrames = append(s.recFrames, jpg)
-				total += len(jpg)
-			}
-			s.recMu.Unlock()
 		}
 	}
 }
@@ -153,7 +156,7 @@ func encodeWithFFmpeg(bin string, frames [][]byte, dir string) (SessionRecording
 	outPath := filepath.Join(dir, outName)
 	cmd := exec.Command(bin,
 		"-y", "-loglevel", "error",
-		"-framerate", "4",
+		"-framerate", strconv.Itoa(recordingFPS),
 		"-i", filepath.Join(tmp, "f%06d.jpg"),
 		"-c:v", "libx264", "-pix_fmt", "yuv420p",
 		"-movflags", "+faststart",
@@ -170,27 +173,21 @@ func encodeWithFFmpeg(bin string, frames [][]byte, dir string) (SessionRecording
 }
 
 func encodeGIF(frames [][]byte, dir string) (SessionRecording, error) {
-	sel := frames
 	const limit = 150
-	if len(sel) > limit {
-		step := (len(sel) + limit - 1) / limit
-		var picked [][]byte
-		for i := 0; i < len(sel); i += step {
-			picked = append(picked, sel[i])
-		}
-		sel = picked
-	}
+	stride := max(1, (len(frames)+limit-1)/limit)
 	g := &gif.GIF{}
-	for _, raw := range sel {
-		img, err := jpeg.Decode(bytes.NewReader(raw))
+	for i := 0; i < len(frames); i += stride {
+		img, err := jpeg.Decode(bytes.NewReader(frames[i]))
 		if err != nil {
-			continue
+			return SessionRecording{}, fmt.Errorf("decode recording frame %d: %w", i, err)
 		}
 		small := scaleToFit(img, 720, 450)
 		pal := image.NewPaletted(small.Bounds(), palette.Plan9)
 		draw.FloydSteinberg.Draw(pal, pal.Bounds(), small, image.Point{})
 		g.Image = append(g.Image, pal)
-		g.Delay = append(g.Delay, 25) // 250ms
+		// GIF 以百分之一秒计时。抽帧只降低画面频率，不能缩短时间轴。
+		span := min(stride, len(frames)-i)
+		g.Delay = append(g.Delay, span*100/recordingFPS)
 	}
 	if len(g.Image) == 0 {
 		return SessionRecording{}, errors.New("no frames")

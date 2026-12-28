@@ -113,6 +113,23 @@ Invoke-RestMethod "$run/evaluation"
 
 首次启动自动补建 `run_expectations`、`run_step_details`、`run_assets` 和 `run_screenshots`，保留已有任务和步骤。升级前可在停服后备份 SQLite 文件。回退旧版本可保留新增表，旧服务无法提供新截图的读取接口。
 
+### 下载与按步回放
+
+正式服务在 `MBA_ARTIFACTS_DIR`（默认 `./data/artifacts`）保存浏览器文件。进入测评中心的「执行产物」可下载当前运行已登记的文件。服务按下载目标、主帧和 Chrome 下载编号核对来源。复用会话时，迟到、来源不明或同一地址有多次重叠请求的下载可能无法归档。需要完整下载记录的任务建议使用独立会话。
+
+手动停止、自动回收或正常关闭服务时，单一运行的会话完成编码后登记录像。多个运行共用会话时，整段录像包含不同任务的画面，不向任一运行提供。每步截图和可确认来源的下载仍按运行保存。
+
+在「执行时间线」选择「定位回放」。MP4 可直接跳转，支持 `ImageDecoder` 的浏览器可显示 GIF 对应帧。无法定位时可查看完整录像或下载原文件。录像按每秒 4 帧采样，最多 600 帧，并受 64 MiB 原始帧上限约束。未录到的步骤可能超出录像时长。
+
+Go 服务优先使用 `MBA_FFMPEG` 指定的可执行文件或 PATH 上的 `ffmpeg`，需要支持 `libx264`。未找到或编码失败时自动使用内置 GIF 编码器。开始录制时立即采样首帧，以覆盖耗时不足一个采样周期的任务。
+
+在 `backend` 目录运行以下命令，使用临时数据库和本机无头 Chrome 复测慢响应下载、录像回收和跨运行隔离。
+
+```powershell
+$env:MBA_TEST_CHROME='1'
+go test -count=1 -v ./internal/server -run '^Test(ChromeDelayedDownloadIsolation|SessionRecordingArchive)$'
+```
+
 ### 保存失败截图
 
 默认关闭。在可信本地环境启动正式服务前设置 `$env:MBA_CAPTURE_FAILURES='1'`。截图可能包含页面隐私，当前接口没有用户鉴权。关闭采集只影响新步骤，历史图片仍可读取，随对应产物删除而清除。数据库和备份都应按敏感数据保管。

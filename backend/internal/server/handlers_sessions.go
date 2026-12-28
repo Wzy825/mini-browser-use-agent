@@ -139,16 +139,6 @@ func (d Deps) handleStopSession(c *gin.Context) {
 		writeCodeError(c, err)
 		return
 	}
-	if d.History != nil && s.RunID() != "" {
-		if rec, ok := s.Recording(); ok {
-			ref := "/api/runs/" + url.PathEscape(s.RunID()) + "/artifacts/recordings/" + s.ID + "/" + url.PathEscape(rec.File)
-			if err := d.History.RegisterRecording(c.Request.Context(), s.RunID(), s.ID, evaluation.Recording{
-				Ref: ref, StartedAt: rec.StartedAt,
-			}); err != nil {
-				log.Printf("register recording %s: %v", s.ID, err)
-			}
-		}
-	}
 	saved := s.ProfileSaved()
 	c.JSON(http.StatusOK, browser.StopSessionResp{
 		SessionID:    id,
@@ -157,6 +147,19 @@ func (d Deps) handleStopSession(c *gin.Context) {
 		ClosedAt:     time.Now().UTC().Format(time.RFC3339),
 	})
 }
+
+func (d Deps) archiveRecording(runID, sessionID string, rec browser.SessionRecording) {
+	// 回收协程没有请求上下文，手动停止也不应因客户端断开而丢失录像。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ref := "/api/runs/" + url.PathEscape(runID) + "/artifacts/recordings/" + sessionID + "/" + url.PathEscape(rec.File)
+	if err := d.History.RegisterRecording(ctx, runID, sessionID, evaluation.Recording{
+		Ref: ref, StartedAt: rec.StartedAt,
+	}); err != nil {
+		log.Printf("register recording %s: %v", sessionID, err)
+	}
+}
+
 func (d Deps) handleObserve(c *gin.Context) {
 	id := c.Param("id")
 	if id == "" {
