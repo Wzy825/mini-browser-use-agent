@@ -1,6 +1,9 @@
 
 
-from pydantic_ai import Agent, UsageLimits
+import asyncio
+from urllib.parse import urlsplit
+
+from pydantic_ai import Agent, ModelInvalidResponseError, UsageLimits
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
@@ -33,6 +36,10 @@ START_URL_SYSTEM_PROMPT = """
 5. 只能选择搜索结果中实际存在的 URL。
 6. 如果没有合适的网站，返回空字符串。
 7. 只返回最终选择的 URL，不要附加解释。
+8. 即使用户目标涉及多个网站，也只负责选择一个起始网站。
+9. 必须且只能返回一个完整的 HTTP/HTTPS URL。
+10. 不允许返回多个 URL、换行列表、Markdown 或解释性文字。
+11. 其他网站由后续 Planner 根据任务进度寻找，不属于当前阶段的职责。
 """
 
 
@@ -276,7 +283,7 @@ class Planner:
             deps=deps,
             usage_limits=UsageLimits(
                 request_limit=8,
-                tool_calls_limit=5,
+                tool_calls_limit=8,
             ),
         )
 
@@ -287,13 +294,38 @@ class Planner:
           self,
           goal: str,
     ) -> str:
+        for attempt in range(2):
+            try:
+                result = await self._url_resolver.run(
+                    f"用户目标:{goal}",
+                    usage_limits=UsageLimits(
+                        request_limit=8,
+                        tool_calls_limit=8,
+                    )
+                )
 
-       result = await self._url_resolver.run(
-           f"用户目标：{goal}",
-           usage_limits=UsageLimits(
-              request_limit=5,
-              tool_calls_limit=3
-           )
-       )
+                print(f"[URL Resolver] output={result.output!r}")
 
-       return result.output.strip()
+                for line in result.output.splitlines():
+                    url = line.strip()
+
+                    if not url or any(char.isspace() for char in url):
+                        continue
+
+                    try:
+                        parsed = urlsplit(url)
+
+                        if parsed.scheme in {"http", "https"} and parsed.hostname:
+                            return url
+
+                    except ValueError:
+                        continue
+
+                return ""
+
+            except ModelInvalidResponseError:
+                if attempt == 1:
+                    raise
+
+                print("[URL Resolver] 模型响应异常2秒后重试")
+                await asyncio.sleep(2)
