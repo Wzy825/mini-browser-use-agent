@@ -64,7 +64,7 @@ type downloadFile struct {
 	done bool
 }
 
-func (s *Session) setupDownloads(ctx context.Context, mainFrameID string) error {
+func (s *Session) setupDownloads(ctx context.Context) error {
 	root, err := filepath.Abs(s.SessionArtifactsDir())
 	if err != nil {
 		return err
@@ -79,7 +79,7 @@ func (s *Session) setupDownloads(ctx context.Context, mainFrameID string) error 
 	s.downloads = downloadTracker{dir: dir}
 	s.cdp.On("Browser.downloadWillBegin", func(_ string, data json.RawMessage) {
 		var event struct{ FrameID, GUID, URL, SuggestedFilename string }
-		if json.Unmarshal(data, &event) != nil || mainFrameID == "" || event.FrameID != mainFrameID {
+		if json.Unmarshal(data, &event) != nil || event.FrameID == "" || event.FrameID != s.ActiveFrameID() {
 			return
 		}
 		s.mu.Lock()

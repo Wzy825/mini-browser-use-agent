@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 
 	"minibrowser/backend/internal/browser"
 	"minibrowser/backend/internal/evaluation"
@@ -50,7 +51,7 @@ func newRouter(source runSource) *gin.Engine {
 func routerWithLookup(source runLookup, history historyLookup) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode) // 等 main.go 统一设置后，这行可删
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery())
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.Recovery(), authRequired())
 	r.HandleMethodNotAllowed = true
 
 	r.GET("/health", func(c *gin.Context) {
@@ -119,7 +120,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 			notImplemented(c, "Agent Run")
 		})
 	}
-
+	r.Match([]string{http.MethodGet, http.MethodHead}, "/api/v1/sessions/:id/recording/file", d.handleRecordingFile)
 	r.GET("/api/v1/sessions/:id/tabs", d.handleTabs)
 	r.GET("/api/v1/sessions/:id/recording", d.handleRecording)
 	r.PATCH("/api/v1/profiles/:id", d.handleRenameProfile)
@@ -197,7 +198,44 @@ func (d Deps) handleRecording(c *gin.Context) {
 		writeCode(c, browser.ErrInvalidInput, "会话编号不能为空")
 		return
 	}
-	c.JSON(http.StatusOK, browser.RecordingUnavailable(sessionID))
+	_, format, size, ok := browser.SessionRecordingFile(sessionID)
+	if !ok {
+		c.JSON(http.StatusOK, browser.RecordingUnavailable(sessionID))
+		return
+	}
+	c.JSON(http.StatusOK, browser.RecordingResp{
+		SessionID: sessionID,
+		Recording: &browser.RecordingRef{
+			RecordingID: sessionID + "_recording",
+			SessionID:   sessionID,
+			Status:      browser.RecordingCompleted,
+			Format:      format,
+			Ref:         "/api/v1/sessions/" + url.PathEscape(sessionID) + "/recording/file",
+			Size:        size,
+			Producer:    browser.RecordingProducerBrowser,
+		},
+	})
+}
+
+func (d Deps) handleRecordingFile(c *gin.Context) {
+	sessionID := c.Param("id")
+	if sessionID == "" {
+		writeCode(c, browser.ErrInvalidInput, "会话编号不能为空")
+		return
+	}
+	path, format, _, ok := browser.SessionRecordingFile(sessionID)
+	if !ok {
+		writeError(c.Writer, http.StatusNotFound, browser.ErrRecordingUnavailable, "录像不存在")
+		return
+	}
+	contentType := "video/mp4"
+	if format == "gif" {
+		contentType = "image/gif"
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Type", contentType)
+	c.File(path)
 }
 
 func (d Deps) handleRenameProfile(c *gin.Context) {
@@ -307,6 +345,11 @@ func notImplemented(c *gin.Context, what string) {
 	})
 }
 
-func projectID(_ *gin.Context) string {
+func projectID(c *gin.Context) string {
+	if v, ok := c.Get(ctxProjKey); ok {
+		if s, _ := v.(string); s != "" {
+			return s
+		}
+	}
 	return ""
 }

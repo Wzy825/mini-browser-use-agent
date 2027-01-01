@@ -242,7 +242,8 @@ func (d Deps) handleAct(c *gin.Context) {
 
 	if d.History != nil {
 		if req.StepNo > math.MaxInt32 || (req.Action.Type != browser.ActionOpen &&
-			req.Action.Type != browser.ActionClick && req.Action.Type != browser.ActionType) {
+			req.Action.Type != browser.ActionClick && req.Action.Type != browser.ActionType &&
+			req.Action.Type != browser.ActionFocusTab) {
 			writeCode(c, browser.ErrInvalidInput, "步号超出范围或动作暂不支持")
 			return
 		}
@@ -441,7 +442,11 @@ func (d Deps) handleLive(c *gin.Context) {
 }
 
 func sessionPreviewURL(c *gin.Context, sessionID string) string {
-	return "ws://" + c.Request.Host + "/api/v1/sessions/" + sessionID + "/live"
+	u := "ws://" + c.Request.Host + "/api/v1/sessions/" + sessionID + "/live"
+	if key := strings.TrimSpace(os.Getenv("MBA_API_KEY")); key != "" {
+		u += "?token=" + url.QueryEscape(key)
+	}
+	return u
 }
 func (d Deps) bindSessionWithPreview(ctx context.Context, runID string, s *browser.Session, step int, previewURL string) error {
 	if s.State() != browser.SessionRunning {

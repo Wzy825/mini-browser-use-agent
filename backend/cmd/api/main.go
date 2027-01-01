@@ -127,6 +127,13 @@ func main() {
 		DeleteProfile: func(projectID, profileID string) (browser.DeleteProfileResp, error) {
 			return browser.DeleteProfile(profileStore, projectID, profileID, time.Now())
 		},
+		Tabs: func(sessionID string) (browser.TabsResp, error) {
+			s, err := mgr.Get(sessionID)
+			if err != nil {
+				return browser.TabsResp{}, err
+			}
+			return s.Tabs(), nil
+		},
 	})
 
 	// 10. 创建 HTTP Server

@@ -185,6 +185,7 @@ type Action struct {
 	URL       string `json:"url,omitempty"`        // open 用
 	DeltaY    int    `json:"delta_y,omitempty"`    // scroll 用，>0 向下
 	Key       string `json:"key,omitempty"`        // key 用
+	TabID     string `json:"tab_id,omitempty"`     // focus_tab 用
 }
 
 func (a Action) Validate() error {
@@ -204,6 +205,10 @@ func (a Action) Validate() error {
 	case ActionOpen:
 		if a.URL == "" {
 			return fmt.Errorf("%s: open 需要 url", ErrInvalidInput)
+		}
+	case ActionFocusTab:
+		if a.TabID == "" {
+			return fmt.Errorf("%s: focus_tab 需要 tab_id", ErrInvalidInput)
 		}
 	default:
 		return fmt.Errorf("%s: 未知动作类型 %q", ErrInvalidInput, a.Type)

@@ -42,11 +42,12 @@ const (
 
 // 动作类型
 const (
-	ActionClick  = "click"
-	ActionType   = "type"
-	ActionScroll = "scroll"
-	ActionKey    = "key"
-	ActionOpen   = "open"
+	ActionClick    = "click"
+	ActionType     = "type"
+	ActionScroll   = "scroll"
+	ActionKey      = "key"
+	ActionOpen     = "open"
+	ActionFocusTab = "focus_tab"
 )
 
 // 动作是由人还是agent
