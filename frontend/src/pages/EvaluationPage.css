@@ -138,6 +138,19 @@
 .eval-history .ant-pagination { margin-top: 16px; justify-content: end; }
 .evaluation-page .eval-failed-step > td { background: #fff0e9; }
 .evaluation-page .ant-descriptions-item-content { overflow-wrap: anywhere; }
+.eval-replay {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.eval-replay .eval-heading { width: 100%; }
+.eval-replay :is(video, img, canvas) {
+  max-width: 100%;
+  max-height: 60vh;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
 
 @media (max-width: 1100px) {
   .eval-history thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
@@ -182,6 +195,7 @@
   .eval-history td a, .evaluation-page .ant-btn, .eval-filters select,
   .eval-bars button, .evaluation-page .ant-input-affix-wrapper { min-height: 44px; }
   .evaluation-page input, .eval-filters select { font-size: 16px; }
+  .evaluation-page .report-step input { min-height: 42px; }
   .eval-bars button { grid-template-columns: 7em 1fr 3em 3.5em; gap: 5px; padding-inline: 4px; }
   .eval-filters { gap: 8px; }
   .eval-filters select { padding-inline: 4px; }

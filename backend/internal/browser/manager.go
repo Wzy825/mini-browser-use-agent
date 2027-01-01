@@ -17,14 +17,15 @@ type RunStateFunc func(ctx context.Context, runID string) (status, waitReason st
 
 // Manager 会话注册表。并发安全；负责建、查、停、列表和空闲回收。
 type Manager struct {
-	mu          sync.Mutex
-	sessions    map[string]*Session
-	byKey       map[string]*Session     // client_request_id → 会话（幂等复用）
-	inflight    map[string]*inflightReq // 正在创建的同键请求
-	profileUse  map[string]string       // profileID → 占用的会话/创建键
-	profileMark ProfileMark             // 停会话后记 Profile 使用
-	lookupRun   RunStateFunc            // run 状态查询（为空时退回纯空闲回收）
-	closed      bool
+	mu            sync.Mutex
+	sessions      map[string]*Session
+	byKey         map[string]*Session     // client_request_id → 会话（幂等复用）
+	inflight      map[string]*inflightReq // 正在创建的同键请求
+	profileUse    map[string]string       // profileID → 占用的会话/创建键
+	profileMark   ProfileMark             // 停会话后记 Profile 使用
+	lookupRun     RunStateFunc            // run 状态查询（为空时退回纯空闲回收）
+	saveRecording func(runID, sessionID string, rec SessionRecording)
+	closed        bool
 
 	ttl     time.Duration
 	gcEvery time.Duration
@@ -66,6 +67,13 @@ func (m *Manager) SetRunLookup(fn RunStateFunc) {
 	m.mu.Unlock()
 }
 
+// SetRecordingSink 在会话停止并完成编码后同步登记归属明确的录像。
+func (m *Manager) SetRecordingSink(fn func(runID, sessionID string, rec SessionRecording)) {
+	m.mu.Lock()
+	m.saveRecording = fn
+	m.mu.Unlock()
+}
+
 // Start 起回收协程。用完调 Close 停掉。
 func (m *Manager) Start(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
@@ -94,8 +102,7 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 
 	for _, s := range list {
-		s.Stop("服务关闭")
-		m.markProfileUsed(s)
+		m.finishSession(s, "服务关闭")
 	}
 }
 
@@ -177,21 +184,23 @@ func (m *Manager) Stop(id, reason string) error {
 	if !ok {
 		return NewCodeError(ErrSessionNotFound, "会话不存在: "+id)
 	}
-	s.Stop(reason)
-	m.markProfileUsed(s)
+	m.finishSession(s, reason)
 	return nil
 }
 
-// markProfileUsed 会话停掉后记一次 Profile 使用（只在确实落盘时记）。
-func (m *Manager) markProfileUsed(s *Session) {
+// 手动停止、超时回收和服务关闭共用同一条收尾路径，编码、归档均在管理器锁外执行。
+func (m *Manager) finishSession(s *Session, reason string) {
+	s.Stop(reason)
 	m.mu.Lock()
-	pm := m.profileMark
+	pm, save := m.profileMark, m.saveRecording
 	m.mu.Unlock()
-	if pm == nil || s == nil {
-		return
-	}
-	if pid := s.ProfileID(); pid != "" && s.ProfileSaved() {
+	if pid := s.ProfileID(); pm != nil && pid != "" && s.ProfileSaved() {
 		pm.MarkUsed(pid, time.Now().UTC(), s.Sites())
+	}
+	if runID := s.recordingOwner(); save != nil && runID != "" {
+		if rec, ok := s.Recording(); ok {
+			save(runID, s.ID, rec)
+		}
 	}
 }
 
@@ -349,7 +358,6 @@ func (m *Manager) sweep() {
 	m.mu.Unlock()
 
 	for i, s := range dead {
-		s.Stop(reasons[i])
-		m.markProfileUsed(s)
+		m.finishSession(s, reasons[i])
 	}
 }

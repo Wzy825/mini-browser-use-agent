@@ -44,16 +44,17 @@ type ControlDetail struct {
 
 type Run struct {
 	ControlDetail
-	ExpectedTitle string    `json:"-"`
-	RunID         string    `json:"runId"`
-	Goal          string    `json:"-"`
-	StartURL      string    `json:"-"`
-	Status        RunStatus `json:"status"`
-	Session       *Session  `json:"session"`
-	Steps         []Step    `json:"steps"`
-	Result        any       `json:"result,omitempty"`
-	Error         *RunError `json:"error,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
+	startedAt, updatedAt *string   // 评测使用的原始时间，兼容旧记录的 NULL。
+	ExpectedTitle        string    `json:"-"`
+	RunID                string    `json:"runId"`
+	Goal                 string    `json:"-"`
+	StartURL             string    `json:"-"`
+	Status               RunStatus `json:"status"`
+	Session              *Session  `json:"session"`
+	Steps                []Step    `json:"steps"`
+	Result               any       `json:"result,omitempty"`
+	Error                *RunError `json:"error,omitempty"`
+	CreatedAt            time.Time `json:"createdAt"`
 }
 
 type Session struct {

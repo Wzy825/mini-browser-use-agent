@@ -8,7 +8,6 @@ import (
 )
 
 // Act 执行动作。当前支持 open / click / type。
-// Act 执行动作。当前支持 open / click / type。
 func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 	if s.State() != SessionRunning {
 		return ActResp{}, NewCodeError(ErrSessionNotReady, "会话不在运行中: "+s.State())
@@ -23,10 +22,9 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 		SessionID: s.ID,
 		StepNo:    req.StepNo,
 	}
-	before := s.snapshotDownloads()
-
-	var out ActResp
 	var err error
+	var out ActResp
+	defer func() { s.endDownloads(out.Change == ChangeNavigated) }()
 	switch req.Action.Type {
 	case ActionOpen:
 		out, err = s.actOpen(ctx, resp, req.Action)
@@ -41,8 +39,8 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 	if err != nil {
 		return out, err
 	}
-	// 下载产物（先于截图，避免把截图误认成下载）
-	if refs := s.collectDownloads(req.RunID, req.StepNo, before); len(refs) > 0 {
+	// 只归档当前动作的下载。
+	if refs := s.collectDownloads(ctx, req.RunID, req.StepNo); len(refs) > 0 {
 		out.Artifacts = append(out.Artifacts, refs...)
 	}
 	// 成功动作的步骤截图（失败截图仍走 CaptureFailures/SQLite）
@@ -120,6 +118,7 @@ func mapNavErrText(errText string) (string, string, bool) {
 func (s *Session) actOpen(ctx context.Context, resp ActResp, a Action) (ActResp, error) {
 	s.resetNetState()
 	s.ClearLastFrame() // 切页清画面
+	s.beginDownloads(a.URL)
 
 	if err := s.cdp.Call(ctx, s.pageSID, "Page.navigate",
 		map[string]any{"url": a.URL}, nil); err != nil {
@@ -207,6 +206,7 @@ func (s *Session) actClick(ctx context.Context, resp ActResp, a Action) (ActResp
 		return resp, nil
 	}
 
+	s.beginDownloads(hit.Href)
 	for _, typ := range []string{"mousePressed", "mouseReleased"} {
 		if err := s.cdp.Call(ctx, s.pageSID, "Input.dispatchMouseEvent", map[string]any{
 			"type": typ, "x": x, "y": y, "button": "left", "clickCount": 1,
@@ -277,6 +277,7 @@ func (s *Session) actType(ctx context.Context, resp ActResp, a Action) (ActResp,
 		resp.Error = NewActionError(ErrStaleElement, "全选输入框内容失败: "+err.Error())
 		return resp, nil
 	}
+	s.beginDownloads("")
 	if err := s.cdp.Call(ctx, s.pageSID, "Input.insertText",
 		map[string]any{"text": a.Text}, nil); err != nil {
 		resp.Status = ActFailed
@@ -375,6 +376,7 @@ func (s *Session) elementCenter(ctx context.Context, backendNodeID int) (float64
 
 type hitResult struct {
 	OK   bool   `json:"ok"`
+	Href string `json:"href"`
 	ID   string `json:"id"`
 	Role string `json:"role"`
 	Name string `json:"name"`
@@ -405,7 +407,10 @@ func (s *Session) hitTest(ctx context.Context, backendNodeID int, x, y float64) 
 			const hit = target === el ||
 				(target.contains && target.contains(el)) ||
 				(el.contains && el.contains(target));
-			if (hit) return {ok: true, id: '', role: '', name: ''};
+			if (hit) {
+				const href = el.closest('a[href], area[href]')?.href;
+				return {ok: true, href: typeof href === 'string' ? href : ''};
+			}
 			const role = el.getAttribute('role') || (el.tagName || '').toLowerCase();
 			const name = ((el.getAttribute('aria-label') || el.innerText || el.textContent || '') + '').trim().slice(0, 80);
 			return {ok: false, id: el.id || '', role: role, name: name};

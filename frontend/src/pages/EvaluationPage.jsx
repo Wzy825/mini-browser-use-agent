@@ -5,6 +5,8 @@ import { ArrowLeft } from 'lucide-react'
 import EvaluationOverview, { ExecutionStatus } from './EvaluationOverview'
 import { useGetRunReportQuery } from '../api/evaluation'
 import { screenshotUrl } from '../api/screenshotUrl.js'
+import { downloadUrl } from '../api/evaluationMedia.js'
+import EvaluationReplay from './EvaluationReplay'
 import './EvaluationPage.css'
 
 const sections = [
@@ -55,7 +57,7 @@ function Report({ runId }) {
   const [step, setStep] = useState(null)
   const [target, setTarget] = useState(null)
   // 回放接口必须传真实步号，避免默认假设每个任务都有第 1 步。
-  const { currentData: report, error, isFetching, refetch } = useGetRunReportQuery({
+  const { currentData: report, error, isFetching, refetch, fulfilledTimeStamp } = useGetRunReportQuery({
     runId, section, step: section === 'replay' ? step : undefined,
   }, {
     skip: section === 'replay' && !step,
@@ -102,24 +104,24 @@ function Report({ runId }) {
       {report && !error && section === 'artifacts' && (
         <Table rowKey="artifact_id" dataSource={report.artifacts} size="small" scroll={{ x: 680 }}
           locale={{ emptyText: '暂无执行产物' }} columns={[
-            { title: '产物编号', dataIndex: 'artifact_id' },
-            { title: '类型', dataIndex: 'kind', render: kind => ({ screenshot: '截图', download: '下载文件' })[kind] || kind },
-            { title: '步骤', render: (_, row) => row.step_no ?? '—' },
-            { title: '截图', render: (_, row) => {
+            { title: '类型', dataIndex: 'kind', width: 84, render: kind => ({ screenshot: '截图', download: '下载文件' })[kind] || kind },
+            { title: '步骤', width: 64, render: (_, row) => row.step_no ?? '—' },
+            { title: '操作', width: 116, render: (_, row) => {
+              if (row.kind === 'download') {
+                const href = downloadUrl(runId, row)
+                return href ? <Button type="link" href={href} download>下载文件</Button> : '暂无可用链接'
+              }
               const href = row.kind === 'screenshot' && row.run_id === runId &&
                 screenshotUrl(runId, row.step_no, row.source_ref, row.session_id)
               return href ? <ScreenshotLink href={href} step={row.step_no} /> : '—'
             } },
+            { title: '产物编号', dataIndex: 'artifact_id' },
             { title: '会话编号', dataIndex: 'session_id' },
           ]} />
       )}
       {section === 'replay' && !step && <Empty description="输入步号或从执行时间线选择步骤" />}
       {report && !error && section === 'replay' && step && (
-        <Descriptions column={1} bordered size="small">
-          <Descriptions.Item label="步骤">{report.step_no}</Descriptions.Item>
-          <Descriptions.Item label="录像引用">{report.recording_ref}</Descriptions.Item>
-          <Descriptions.Item label="录像偏移">{report.offset_ms} 毫秒</Descriptions.Item>
-        </Descriptions>
+        <EvaluationReplay key={fulfilledTimeStamp} runId={runId} report={report} />
       )}
     </section>
   )

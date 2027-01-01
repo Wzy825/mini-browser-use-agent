@@ -2,6 +2,9 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
+	"log"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -45,114 +48,198 @@ func (s *Session) artifactRef(runID, kind, name string) string {
 	return "/api/runs/" + url.PathEscape(runID) + "/artifacts/" + kind + "/" + s.ID + "/" + url.PathEscape(name)
 }
 
-// setupDownloads 建目录并开启 Chrome 下载行为。
-func (s *Session) setupDownloads(ctx context.Context) error {
-	dir := s.SessionArtifactsDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+// Chrome 在收到响应头后才通知下载开始。此时会话可能已在执行下一步，
+// 只能按目标 URL 关联动作，再按 GUID 取文件，不能把目录中所有文件归给当前运行。
+type downloadTracker struct {
+	dir           string
+	target        string
+	files         map[string]downloadFile
+	pending       map[string]int // 按目标记录尚未收到开始事件的操作数
+	overlap       bool           // 动作开始时已有相同目标在等待，整个动作都不能认领
+	unknownSource bool           // 无 href 的操作留下了无法辨别来源的可能性
+}
+
+type downloadFile struct {
+	name string
+	done bool
+}
+
+func (s *Session) setupDownloads(ctx context.Context, mainFrameID string) error {
+	root, err := filepath.Abs(s.SessionArtifactsDir())
+	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(root, ".incoming-")
+	if err != nil {
+		return err
+	}
+	s.downloads = downloadTracker{dir: dir}
+	s.cdp.On("Browser.downloadWillBegin", func(_ string, data json.RawMessage) {
+		var event struct{ FrameID, GUID, URL, SuggestedFilename string }
+		if json.Unmarshal(data, &event) != nil || mainFrameID == "" || event.FrameID != mainFrameID {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.downloads.started(event.URL, event.GUID, event.SuggestedFilename, s.sharedRuns)
+	})
+	s.cdp.On("Browser.downloadProgress", func(_ string, data json.RawMessage) {
+		var event struct{ GUID, State string }
+		if json.Unmarshal(data, &event) != nil {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		files := s.downloads.files
+		if f, ok := files[event.GUID]; ok {
+			switch event.State {
+			case "completed":
+				f.done = true
+				files[event.GUID] = f
+			case "canceled":
+				delete(files, event.GUID)
+			}
+		}
+	})
 	if err := s.cdp.Call(ctx, "", "Browser.setDownloadBehavior", map[string]any{
-		"behavior":     "allow",
-		"downloadPath": dir,
-	}, nil); err == nil {
+		"behavior": "allowAndName", "eventsEnabled": true, "downloadPath": dir,
+	}, nil); err != nil {
+		// 旧版 Page 接口没有可靠的 GUID 文件关联。保留浏览器操作，禁止匿名落盘。
+		log.Printf("session %s: download tracking unavailable: %v", s.ID, err)
+		return s.cdp.Call(ctx, s.pageSID, "Page.setDownloadBehavior", map[string]any{"behavior": "deny"}, nil)
+	}
+	return nil
+}
+
+// Chrome 退出后再清理本会话创建的私有暂存目录。已归档文件均在其上级目录。
+func (s *Session) cleanupDownloads() {
+	if s.downloads.dir == "" {
+		return
+	}
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	if err := os.RemoveAll(s.downloads.dir); err != nil {
+		log.Printf("session %s: clean up staged downloads: %v", s.ID, err)
+	}
+}
+
+func (s *Session) beginDownloads(target string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := &s.downloads
+	d.target, _, _ = strings.Cut(target, "#")
+	d.files = make(map[string]downloadFile)
+	d.overlap = d.pending[d.target] > 0
+	if d.target != "" {
+		if d.pending == nil {
+			d.pending = make(map[string]int)
+		}
+		d.pending[d.target]++
+	}
+}
+
+func (s *Session) endDownloads(navigated bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := &s.downloads
+	if navigated {
+		d.resolve(d.target)
+	} else if d.files != nil && d.target == "" && len(d.files) == 0 {
+		d.unknownSource = true
+	}
+	d.target, d.files = "", nil
+}
+
+func (d *downloadTracker) resolve(source string) {
+	if d.pending[source] > 1 {
+		d.pending[source]--
+	} else {
+		delete(d.pending, source)
+	}
+}
+
+func (d *downloadTracker) started(rawURL, guid, name string, shared bool) {
+	source, _, _ := strings.Cut(rawURL, "#")
+	if source == "" || !localDownloadName(guid) || !localDownloadName(name) {
+		return
+	}
+	expected := d.pending[source] > 0
+	d.resolve(source)
+	if d.files == nil || d.overlap {
+		return
+	}
+	if shared && (d.unknownSource || d.target == "") {
+		return
+	}
+	// 无链接的脚本下载仅在单一运行中接收，且不能来自旧的未决链接。
+	if d.target == "" && expected {
+		return
+	}
+	if d.target != "" && (source != d.target || !expected) {
+		return
+	}
+	d.files[guid] = downloadFile{name: name}
+}
+
+func localDownloadName(name string) bool {
+	return filepath.IsLocal(name) && name != "." && !strings.ContainsAny(name, "/\\:")
+}
+
+func (s *Session) collectDownloads(ctx context.Context, runID string, step int) []ArtifactRef {
+	if runID == "" {
 		return nil
 	}
-	return s.cdp.Call(ctx, s.pageSID, "Page.setDownloadBehavior", map[string]any{
-		"behavior":     "allow",
-		"downloadPath": dir,
-	}, nil)
-}
-
-func (s *Session) snapshotDownloads() map[string]int64 {
-	out := map[string]int64{}
-	entries, err := os.ReadDir(s.SessionArtifactsDir())
-	if err != nil {
-		return out
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	start := time.Now()
+	var completed map[string]downloadFile
+	for {
+		s.mu.RLock()
+		files := s.downloads.files
+		wait := len(files) == 0 && time.Since(start) < 300*time.Millisecond
+		for _, f := range files {
+			wait = wait || !f.done
 		}
-		if info, err := e.Info(); err == nil {
-			out[e.Name()] = info.Size()
-		}
-	}
-	return out
-}
-
-func scanNewFiles(dir string, before map[string]int64) (complete []string, partial bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, false
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if _, ok := before[name]; ok {
-			continue
-		}
-		if strings.HasSuffix(name, ".crdownload") || strings.HasSuffix(name, ".tmp") {
-			partial = true
-			continue
-		}
-		complete = append(complete, name)
-	}
-	return complete, partial
-}
-
-// collectDownloads 动作后把新下载文件改成带步号的名字，生成 ArtifactRef。
-func (s *Session) collectDownloads(runID string, step int, before map[string]int64) []ArtifactRef {
-	dir := s.SessionArtifactsDir()
-
-	found, partial := scanNewFiles(dir, before)
-	for i := 0; i < 6 && !partial && len(found) == 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-		found, partial = scanNewFiles(dir, before)
-	}
-	if !partial && len(found) == 0 {
-		return nil
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for partial || len(found) == 0 {
-		if time.Now().After(deadline) {
+		// 旧请求若重定向至相同地址，单凭新 URL 无法判定归属。
+		uncertain := s.sharedRuns && len(files) > 0 && len(s.downloads.pending) > 0
+		if files == nil || (!wait && !uncertain) || time.Since(start) >= 5*time.Second {
+			if !uncertain {
+				completed = maps.Clone(files)
+			}
+			s.mu.RUnlock()
 			break
 		}
-		time.Sleep(150 * time.Millisecond)
-		found, partial = scanNewFiles(dir, before)
-	}
-	if len(found) == 0 {
-		return nil
+		s.mu.RUnlock()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	var refs []ArtifactRef
-	for _, name := range found {
-		safe := filepath.Base(name)
-		if safe == "" || safe == "." || safe == ".." || strings.ContainsAny(safe, `/\`) {
+	for guid, file := range completed {
+		if !file.done {
 			continue
 		}
-		uniq := strconv.FormatInt(time.Now().UnixNano(), 36)
-		newName := "dl_" + safeRunID(runID) + "_step" + strconv.Itoa(step) + "_" + uniq + "_" + safe
-		oldPath := filepath.Join(dir, safe)
-		newPath := filepath.Join(dir, newName)
-		if _, err := os.Stat(newPath); err == nil {
-			continue // 不覆盖已存在产物
+		newName := "dl_" + safeRunID(runID) + "_step" + strconv.Itoa(step) + "_" + guid + "_" + file.name
+		oldPath := filepath.Join(s.downloads.dir, guid)
+		newPath := filepath.Join(s.SessionArtifactsDir(), newName)
+		if _, err := os.Stat(newPath); !os.IsNotExist(err) {
+			continue
 		}
 		if err := os.Rename(oldPath, newPath); err != nil {
+			log.Printf("session %s: archive download %s failed", s.ID, guid)
 			continue
 		}
 		info, err := os.Stat(newPath)
 		if err != nil {
 			continue
 		}
-		ref := s.artifactRef(runID, "downloads", newName)
-		if ref == "" {
-			continue
-		}
 		refs = append(refs, ArtifactRef{
-			Ref: ref, Type: "download", Size: info.Size(), Ts: now, StepNo: step,
+			Ref: s.artifactRef(runID, "downloads", newName), Type: "download", Size: info.Size(), Ts: now, StepNo: step,
 		})
 	}
 	return refs

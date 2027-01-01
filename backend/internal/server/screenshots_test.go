@@ -135,6 +135,7 @@ func TestChromeFailureScreenshot(t *testing.T) {
 	if os.Getenv("MBA_TEST_CHROME") != "1" {
 		t.Skip("设置 MBA_TEST_CHROME=1 启动真实浏览器")
 	}
+	t.Setenv("MBA_ARTIFACTS_DIR", t.TempDir())
 	ctx := t.Context()
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "<title>Home</title><body style='background:lime'>Details</body>")

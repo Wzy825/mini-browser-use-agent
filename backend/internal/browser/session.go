@@ -61,13 +61,15 @@ type Session struct {
 	userDataDir  string
 	visitedSites map[string]bool
 	// 产物 / 录像
-	runID     string
-	recMu     sync.Mutex
-	recStart  time.Time
-	recFrames [][]byte
-	recStop   chan struct{}
-	recDone   chan struct{}
-	recResult *SessionRecording
+	runID      string
+	sharedRuns bool            // 切换过运行的会话不能把整段录像归给任一运行
+	downloads  downloadTracker // 受 mu 保护
+	recMu      sync.Mutex
+	recStart   time.Time
+	recFrames  [][]byte
+	recStop    chan struct{}
+	recDone    chan struct{}
+	recResult  *SessionRecording
 }
 type SessionOptions struct {
 	Viewport       Viewport
@@ -124,12 +126,6 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		return nil, NewCodeError(ErrSessionNotReady, "初始化首屏失败")
 	}
 	s.pageID, s.pageSID = pageID, pageSID
-	// 产物：下载落到持久目录
-	if err := s.setupDownloads(startCtx); err != nil {
-		s.Stop("初始化下载目录失败")
-		s.fail(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
-		return nil, NewCodeError(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
-	}
 	// 主帧 id：Network 事件只认"当前导航的主文档"请求
 	var ft struct {
 		FrameTree struct {
@@ -141,6 +137,11 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	mainFrameID := ""
 	if err := c.Call(startCtx, pageSID, "Page.getFrameTree", nil, &ft); err == nil {
 		mainFrameID = ft.FrameTree.Frame.ID
+	}
+	if err := s.setupDownloads(startCtx, mainFrameID); err != nil {
+		s.Stop("初始化下载目录失败")
+		s.fail(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
+		return nil, NewCodeError(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
 	}
 
 	// 网络事件：导航失败/状态码归因（仅主文档请求，子帧 403 不算）
@@ -296,6 +297,7 @@ func (s *Session) Stop(reason string) {
 		if s.cdp != nil {
 			s.cdp.Close()
 		}
+		s.cleanupDownloads()
 		s.mu.Lock()
 		s.state = SessionStopped
 		s.reason = reason
@@ -374,8 +376,20 @@ func (s *Session) CaptureScreenshot(ctx context.Context) ([]byte, error) {
 // BindRun 记住这台会话服务的 run（产物/录像归属用）。
 func (s *Session) BindRun(runID string) {
 	s.mu.Lock()
+	if s.runID != "" && s.runID != runID {
+		s.sharedRuns = true
+	}
 	s.runID = runID
 	s.mu.Unlock()
+}
+
+func (s *Session) recordingOwner() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.sharedRuns {
+		return ""
+	}
+	return s.runID
 }
 
 func (s *Session) RunID() string {
