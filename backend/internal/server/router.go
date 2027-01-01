@@ -51,7 +51,7 @@ func newRouter(source runSource) *gin.Engine {
 func routerWithLookup(source runLookup, history historyLookup) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode) // 等 main.go 统一设置后，这行可删
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery(), authRequired())
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.Recovery(), authRequired())
 	r.HandleMethodNotAllowed = true
 
 	r.GET("/health", func(c *gin.Context) {
@@ -120,7 +120,7 @@ func NewRouter(deps ...Deps) *gin.Engine {
 			notImplemented(c, "Agent Run")
 		})
 	}
-	r.GET("/api/v1/sessions/:id/recording/file", d.handleRecordingFile)
+	r.Match([]string{http.MethodGet, http.MethodHead}, "/api/v1/sessions/:id/recording/file", d.handleRecordingFile)
 	r.GET("/api/v1/sessions/:id/tabs", d.handleTabs)
 	r.GET("/api/v1/sessions/:id/recording", d.handleRecording)
 	r.PATCH("/api/v1/profiles/:id", d.handleRenameProfile)

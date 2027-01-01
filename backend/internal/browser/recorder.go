@@ -60,9 +60,15 @@ func (s *Session) recordingLoop() {
 		}
 	}()
 	total := 0
-	// 采样首帧；只读任务可能在一帧内结束
-	for s.State() == SessionRunning {
-		ctx, cancel := context.WithTimeout(baseCtx, 2*time.Second)
+	// 采样首帧；只读任务可能在一帧内结束。
+	// 首帧不可被停止信号取消：短任务（建会话→observe→立即停）也至少采到一帧；
+	// 后续帧才跟随 recStop 取消。
+	for first := true; s.State() == SessionRunning; first = false {
+		parent := baseCtx
+		if first {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 		jpg, err := s.CaptureScreenshot(ctx)
 		cancel()
 		if err == nil && len(jpg) > 0 {

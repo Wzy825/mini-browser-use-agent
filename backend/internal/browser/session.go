@@ -57,6 +57,7 @@ type Session struct {
 	netStatus     int
 	netErrText    string
 	mainRequestID string // 当前导航的主文档 requestId：子帧请求一律忽略
+	mainFrameID   string // 当前 active tab 的主帧 frameId（切 tab 时更新）
 	// Profile
 	profileID    string
 	profileSaved bool
@@ -143,7 +144,10 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	if err := c.Call(startCtx, pageSID, "Page.getFrameTree", nil, &ft); err == nil {
 		mainFrameID = ft.FrameTree.Frame.ID
 	}
-	if err := s.setupDownloads(startCtx, mainFrameID); err != nil {
+	s.mu.Lock()
+	s.mainFrameID = mainFrameID
+	s.mu.Unlock()
+	if err := s.setupDownloads(startCtx); err != nil {
 		s.Stop("初始化下载目录失败")
 		s.fail(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
 		return nil, NewCodeError(ErrSessionNotReady, "初始化下载目录失败: "+err.Error())
@@ -163,7 +167,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		if json.Unmarshal(params, &p) != nil {
 			return
 		}
-		if p.Type != "Document" || mainFrameID == "" || p.FrameID != mainFrameID {
+		if p.Type != "Document" || p.FrameID == "" || p.FrameID != s.ActiveFrameID() {
 			return
 		}
 		s.mu.Lock()
@@ -420,6 +424,12 @@ func (s *Session) PageSession() string {
 	return s.pageSID
 }
 
+// ActiveFrameID 返回当前 active tab 的主帧 frameId（切 tab 时更新，受 mu 保护）。
+func (s *Session) ActiveFrameID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.mainFrameID
+}
 func (s *Session) MaxLifetime() time.Duration {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

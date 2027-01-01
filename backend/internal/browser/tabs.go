@@ -118,7 +118,7 @@ func afterClose(prev []Tab, closedID string) string {
 			if t.OpenerID != "" {
 				for _, o := range prev {
 					if o.TabID == t.OpenerID {
-						return o.OpenerID // 注意这里！
+						return o.TabID
 					}
 				}
 			}

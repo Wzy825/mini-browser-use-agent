@@ -123,7 +123,7 @@ React 任务详情页 `/runs/:runId` 和浏览器管理页 `/browsers` 共用 `B
 | 浏览器组接口 | 建议输入 | 建议返回与处理 |
 | --- | --- | --- |
 | `POST /api/v1/sessions` | 会话配置，可选 `profile_id` | HTTP 202，返回实际状态，例如 `{"session_id":"session_001","status":"running","poll_after_ms":0}` |
-| `GET /api/v1/sessions/{id}` | 会话编号 | `starting/running/stopping/stopped/failed`。`stopping` 表示主动停止的收尾阶段（不再接受新操作，完成后变为 `stopped`，随后查询返回 404）。可预览时提供 `preview_url`，失败时提供 `status_reason`。任务层将可预览的 `running` 映射为公开会话的 `ready`。 |
+| `GET /api/v1/sessions/{id}` | 会话编号 | `starting/running/stopping/stopped/failed`。`stopping` 表示主动停止的收尾阶段（不再接受新操作，完成后变为 `stopped`，随后查询返回 404）（`stopping` 为后续约定，当前实现尚未支持；停止期间查询仍返回 404）。可预览时提供 `preview_url`，失败时提供 `status_reason`。任务层将可预览的 `running` 映射为公开会话的 `ready`。 |
 | `POST /api/v1/sessions/{id}/observe` | `run_id`、`step_no`，与同次运行的 `/act` 共用步号序列 | 返回页面 URL、标题和观察结果。启用执行记录时，独立观察记为 `observe` 步骤，成功时 `observation` 保存页面标题。动作内部读取页面不额外占用步号。 |
 | `POST /api/v1/sessions/{id}/act` | `run_id`、`step_no` 和动作对象 | 动作结果、变化、可选新观察及产物引用。动作执行失败仍可返回 HTTP 200 与 `status: "failed"`，会话不存在等请求错误按 HTTP 状态处理。 |
 | `PATCH /api/v1/sessions/{id}` | `{"action":"stop"}` | 停止浏览器会话，与停止任务分开处理 |

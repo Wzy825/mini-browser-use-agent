@@ -140,7 +140,24 @@ func (s *Session) activateTarget(ctx context.Context, targetID string, bringToFr
 	s.mu.Unlock()
 	s.invalidateElements()
 	s.ClearLastFrame()
-
+	// 新 tab 的主帧 id：Network 归因 / 下载过滤都按 active tab 的主帧来
+	frameID := ""
+	fctx, fcancel := context.WithTimeout(ctx, 2*time.Second)
+	var ft struct {
+		FrameTree struct {
+			Frame struct {
+				ID string `json:"id"`
+			} `json:"frame"`
+		} `json:"frameTree"`
+	}
+	if err := s.cdp.Call(fctx, sid, "Page.getFrameTree", nil, &ft); err == nil {
+		frameID = ft.FrameTree.Frame.ID
+	}
+	fcancel()
+	s.mu.Lock()
+	s.mainFrameID = frameID
+	s.mu.Unlock()
+	s.resetNetState()
 	cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if bringToFront {
