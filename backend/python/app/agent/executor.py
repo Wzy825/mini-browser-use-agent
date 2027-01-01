@@ -8,10 +8,11 @@ from app.config import (
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
 )
-from app.models.report import ExecutionReport
+from app.models.report import ExecutionReport, ExecutionStatus
 from app.models.subgoal import SubGoal
 from app.tools.browser_deps import BrowserDeps
 from app.tools.browser_tools import register_browser_tools
+from app.tools.browser_tools_client import BrowserToolsError
 
 
 EXECUTOR_SYSTEM_PROMPT = """
@@ -114,10 +115,21 @@ class Executor:
             请使用浏览器工具完成任务，并根据实际执行结果返回 ExecutionReport。
         """
 
-        result = await self._agent.run(
-            prompt,
-            deps=deps,
-        )
+        try:
+            result = await self._agent.run(
+                prompt,
+                deps=deps,
+            )
+
+        except BrowserToolsError as exc:
+            if exc.code == "target_covered":
+                return ExecutionReport(
+                    subgoal_id=subgoal.subgoal_id,
+                    status=ExecutionStatus.BLOCKED,
+                    summary=str(exc),
+                )
+
+            raise
 
         report = result.output
 
