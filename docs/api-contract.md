@@ -123,10 +123,11 @@ React 任务详情页 `/runs/:runId` 和浏览器管理页 `/browsers` 共用 `B
 | 浏览器组接口 | 建议输入 | 建议返回与处理 |
 | --- | --- | --- |
 | `POST /api/v1/sessions` | 会话配置，可选 `profile_id` | HTTP 202，返回实际状态，例如 `{"session_id":"session_001","status":"running","poll_after_ms":0}` |
-| `GET /api/v1/sessions/{id}` | 会话编号 | `starting/running/stopped/failed`。可预览时提供 `preview_url`，失败时提供 `status_reason`。任务层将可预览的 `running` 映射为公开会话的 `ready`。 |
+| `GET /api/v1/sessions/{id}` | 会话编号 | `starting/running/stopping/stopped/failed`。`stopping` 表示主动停止的收尾阶段（不再接受新操作，完成后变为 `stopped`，随后查询返回 404）。可预览时提供 `preview_url`，失败时提供 `status_reason`。任务层将可预览的 `running` 映射为公开会话的 `ready`。 |
 | `POST /api/v1/sessions/{id}/observe` | `run_id`、`step_no`，与同次运行的 `/act` 共用步号序列 | 返回页面 URL、标题和观察结果。启用执行记录时，独立观察记为 `observe` 步骤，成功时 `observation` 保存页面标题。动作内部读取页面不额外占用步号。 |
 | `POST /api/v1/sessions/{id}/act` | `run_id`、`step_no` 和动作对象 | 动作结果、变化、可选新观察及产物引用。动作执行失败仍可返回 HTTP 200 与 `status: "failed"`，会话不存在等请求错误按 HTTP 状态处理。 |
 | `PATCH /api/v1/sessions/{id}` | `{"action":"stop"}` | 停止浏览器会话，与停止任务分开处理 |
+| `GET /api/v1/sessions/{id}/tabs` | 无 | 返回当前会话的标签页：`{"session_id","active_tab_id","tab_count","tabs":[{"tab_id","url","title","active","popup","opener_tab_id"}]}`；单会话最多 10 个 tab，超限 `tab_limit_exceeded`。 |
 | `POST /runs/{runId}/sessions/{sessionId}/heartbeat` | Worker 为当前任务绑定的会话续期 | 200 返回 `{"active":true}`，无有效绑定返回 409，会话不可用返回 404 |
 
 点击请求示例：
@@ -135,7 +136,7 @@ React 任务详情页 `/runs/:runId` 和浏览器管理页 `/browsers` 共用 `B
 {"run_id":"run_001","step_no":2,"action":{"type":"click","element_id":"details"}}
 ```
 
-成功动作可返回 `{"run_id":"run_001","session_id":"session_001","step_no":2,"status":"ok","change":"changed","title":"销售概览"}`。失败示例为同一运行和步号，`status: "failed"`，`error: {"code":"ACTION_TIMEOUT","message":"点击超时","retryable":true}`。动作名拟用浏览器稿的 `open/click/type`，Agent 现有的 `navigate/input` 由适配层映射。上述错误码及重试条件待确认。
+成功动作可返回 `{"run_id":"run_001","session_id":"session_001","step_no":2,"status":"ok","change":"changed","title":"销售概览"}`。失败示例为同一运行和步号，`status: "failed"`，`error: {"code":"ACTION_TIMEOUT","message":"点击超时","retryable":true}`。动作名拟用浏览器稿的 `open/click/type`，Agent 现有的 `navigate/input` 由适配层映射。上述错误码及重试条件待确认。切换标签页使用 `{"action":{"type":"focus_tab","tab_id":"t2"}}`，切换后旧标签页的元素编号失效，需重新 observe。
 
 ### 浏览器 Profile
 
@@ -173,7 +174,7 @@ Profile 包含 `profile_id`、`name`、`project_id`、`status`、`created_at`、
 | text | text 为已提交的文本 |
 
 `modifiers` 按位组合 alt=1、ctrl=2、meta=4、shift=8。可携带 `seq` 关联错误。收到 `input_error` 或 `control_error` 时读取 code、message，权限失效时停止发送。
-
+开启鉴权后：HTTP 请求带 `Authorization: Bearer <token>`；WebSocket 与文件/录像链接可用 `?token=<token>`（或登录后下发的 `mba_token` cookie）。`preview_url` 由服务端自动带上 token。
 ## 5. Agent → 步骤记录、产物与评测
 
 **步骤登记**由 Go 服务在浏览器动作返回后自动完成。Agent 使用已创建的运行编号调用会话动作接口，按运行编号和步号去重。重复步号、跨会话或终态后再次执行返回 409，避免重复点击。以下是统一事件样例。

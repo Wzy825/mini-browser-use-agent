@@ -160,6 +160,13 @@ func (s *tabState) Response(sessionID string) TabsResp {
 	}
 	return TabsResp{SessionID: sessionID, ActiveTabID: active, TabCount: len(tabs), Tabs: tabs}
 }
+
+// IDOf 由 targetId 查 tabId（未知返回空）。
+func (s *tabState) IDOf(targetID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.idOf[targetID]
+}
 func (s *tabState) Resolve(tabID string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

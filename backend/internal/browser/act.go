@@ -32,6 +32,8 @@ func (s *Session) Act(ctx context.Context, req ActReq) (ActResp, error) {
 		out, err = s.actClick(ctx, resp, req.Action)
 	case ActionType:
 		out, err = s.actType(ctx, resp, req.Action)
+	case ActionFocusTab:
+		out, err = s.actFocusTab(ctx, resp, req.Action)
 	default:
 		return ActResp{}, NewCodeError(ErrInvalidInput,
 			"当前只支持 open / click / type,收到: "+req.Action.Type)
@@ -524,6 +526,24 @@ func (s *Session) readElementValue(ctx context.Context, backendNodeID int) (stri
 		return "", err
 	}
 	return out.Result.Value, nil
+}
+
+// actFocusTab 切换活动 tab；切换后旧页面元素编号作废，画面切到新 tab。
+func (s *Session) actFocusTab(ctx context.Context, resp ActResp, a Action) (ActResp, error) {
+	fromTab, fromURL, toTab, toURL, err := s.FocusTab(ctx, a.TabID)
+	if err != nil {
+		code := ErrTabNotFound
+		if ce, ok := err.(*CodeError); ok && ce.Code != "" {
+			code = ce.Code
+		}
+		resp.Status = ActFailed
+		resp.Error = NewActionError(code, err.Error())
+		return resp, nil
+	}
+	resp.Status = ActOK
+	resp.Change = TabSwitchChange(fromTab, toTab, PageRef{URL: fromURL}, PageRef{URL: toURL})
+	resp.URL = toURL
+	return resp, nil
 }
 
 // waitReady 轮询 document.readyState，直到 complete 或超时（超时不报错，继续往下走）。

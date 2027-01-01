@@ -17,7 +17,7 @@ import (
 const (
 	SessionIdleTTL     = 120 * time.Second // 硬上限：这么久没任何操作就回收
 	SessionStartBudget = 20 * time.Second  // 建会话预算（P95 ≤20s）
-	SessionStopBudget  = 5 * time.Second   // 等浏览器退出的上限
+	SessionStopBudget  = 1 * time.Second   // 等浏览器退出的上限
 )
 
 // Session 一台会话 = 一个浏览器进程 + 一条 CDP 连接 + 一个首屏。
@@ -33,8 +33,10 @@ type Session struct {
 	maxLifetime time.Duration // 会话硬上限（来自 timeout_minutes）；0=不设
 	chrome      *Chrome
 	cdp         *cdp.Client
-	pageID      string // 首屏 targetId
-	pageSID     string // 首屏 sessionId（Page/Runtime/Input 都用它）
+	pageID      string // 当前 active tab 的 targetId
+	pageSID     string // 当前 active tab 的 CDP sessionId
+	tabs        *tabState
+	tabSIDs     map[string]string // targetID → CDP sessionId（受 mu 保护）
 
 	stopOnce  sync.Once
 	obsMu     sync.Mutex
@@ -126,6 +128,9 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		return nil, NewCodeError(ErrSessionNotReady, "初始化首屏失败")
 	}
 	s.pageID, s.pageSID = pageID, pageSID
+	s.tabs = newTabState()
+	s.tabSIDs = map[string]string{pageID: pageSID}
+	_, _ = s.tabs.Upsert(pageID, "", "", "", false, time.Now())
 	// 主帧 id：Network 事件只认"当前导航的主文档"请求
 	var ft struct {
 		FrameTree struct {
@@ -147,7 +152,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	// 网络事件：导航失败/状态码归因（仅主文档请求，子帧 403 不算）
 	_ = c.Call(startCtx, pageSID, "Network.enable", nil, nil)
 	c.On("Network.requestWillBeSent", func(sid string, params json.RawMessage) {
-		if sid != pageSID {
+		if sid != s.PageSession() {
 			return
 		}
 		var p struct {
@@ -168,7 +173,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		s.mu.Unlock()
 	})
 	c.On("Network.responseReceived", func(sid string, params json.RawMessage) {
-		if sid != pageSID {
+		if sid != s.PageSession() {
 			return
 		}
 		var p struct {
@@ -188,7 +193,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		s.mu.Unlock()
 	})
 	c.On("Network.loadingFailed", func(sid string, params json.RawMessage) {
-		if sid != pageSID {
+		if sid != s.PageSession() {
 			return
 		}
 		var p struct {
@@ -239,7 +244,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	// 实时画面：Page 域要先 enable；收到帧 → 入队广播 → 再 ack（不 ack 只推第一帧）
 	_ = c.Call(startCtx, pageSID, "Page.enable", nil, nil)
 	c.On("Page.screencastFrame", func(sid string, params json.RawMessage) {
-		if sid != pageSID {
+		if sid != s.PageSession() {
 			return
 		}
 		var f struct {
@@ -258,7 +263,7 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = c.Call(ctx, pageSID, "Page.screencastFrameAck",
+			_ = c.Call(ctx, sid, "Page.screencastFrameAck",
 				map[string]any{"sessionId": f.SessionID}, nil)
 		}()
 	})
@@ -272,6 +277,11 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	s.lastTouch = time.Now()
 	s.mu.Unlock()
 	s.startRecording()
+	// 多 tab：发现/关闭/更新
+	_ = c.Call(startCtx, "", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil)
+	c.On("Target.targetCreated", func(_ string, p json.RawMessage) { s.onTargetCreated(p) })
+	c.On("Target.targetDestroyed", func(_ string, p json.RawMessage) { s.onTargetDestroyed(p) })
+	c.On("Target.targetInfoChanged", func(_ string, p json.RawMessage) { s.onTargetInfoChanged(p) })
 	return s, nil
 }
 
@@ -281,21 +291,28 @@ func NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 // 再等进程退出，超时才 kill，最后关 CDP。
 func (s *Session) Stop(reason string) {
 	s.stopOnce.Do(func() {
-		s.stopRecording()
+		// ① 停止抓帧；录像编码丢后台，与关浏览器并行
+		var encDone <-chan struct{}
+		if frames, started, ok := s.takeRecording(); ok {
+			encDone = s.encodeRecordingAsync(frames, started)
+		}
+		// ② 关浏览器（等待缩短）
 		if s.cdp != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), SessionStopBudget)
-			// Browser.close 的响应通常等不到（进程先退），失败忽略
 			_ = s.cdp.Call(ctx, "", "Browser.close", nil, nil)
 			cancel()
 		}
 		if s.chrome != nil {
-			// 等 Chrome 自己退出（让数据落盘），超时才强杀
-			if !s.chrome.WaitExit(3 * time.Second) {
+			if !s.chrome.WaitExit(1 * time.Second) {
 				_ = s.chrome.Close()
 			}
 		}
 		if s.cdp != nil {
 			s.cdp.Close()
+		}
+		// ③ 等录像编码完成（与①②重叠，保证登记时已有结果）
+		if encDone != nil {
+			<-encDone
 		}
 		s.cleanupDownloads()
 		s.mu.Lock()
@@ -391,20 +408,25 @@ func (s *Session) recordingOwner() string {
 	}
 	return s.runID
 }
-
 func (s *Session) RunID() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.runID
 }
+
+func (s *Session) PageSession() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pageSID
+}
+
 func (s *Session) MaxLifetime() time.Duration {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.maxLifetime
 }
-func (s *Session) PageSession() string { return s.pageSID }
-func (s *Session) PageTarget() string  { return s.pageID }
-func (s *Session) CDP() *cdp.Client    { return s.cdp }
+func (s *Session) PageTarget() string { return s.pageID }
+func (s *Session) CDP() *cdp.Client   { return s.cdp }
 
 func (s *Session) IdleFor() time.Duration {
 	s.mu.RLock()

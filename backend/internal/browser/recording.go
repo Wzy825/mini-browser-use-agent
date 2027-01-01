@@ -1,5 +1,11 @@
 package browser
 
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
 const (
 	RecordingRecording = "recording" // 录制中（必须可查，否则别人以为没录）
 	RecordingCompleted = "completed"
@@ -34,6 +40,36 @@ func RecordingUnavailable(sessionID string) RecordingResp {
 	return RecordingResp{
 		SessionID: sessionID,
 		Recording: nil,
-		Note:      "本期不做录像合成（缺口清单第 7 项）;字段已定,W3 接 producer=" + RecordingProducerBrowser,
+		Note:      "该会话没有录像文件（会话未录到帧、或被提前关闭）",
 	}
+}
+func validSessionIDForArtifact(id string) bool {
+	if id == "" || len(id) > 64 || strings.ContainsAny(id, `/\`) {
+		return false
+	}
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// SessionRecordingFile 按会话查磁盘上的录像（不依赖内存会话，停会话后仍可查）。
+func SessionRecordingFile(sessionID string) (path, format string, size int64, ok bool) {
+	if !validSessionIDForArtifact(sessionID) {
+		return "", "", 0, false
+	}
+	dir := filepath.Join(ArtifactsRoot(), sessionID)
+	for _, cand := range []struct{ name, format string }{
+		{"recording.mp4", "mp4"}, {"recording.gif", "gif"},
+	} {
+		p := filepath.Join(dir, cand.name)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p, cand.format, info.Size(), true
+		}
+	}
+	return "", "", 0, false
 }

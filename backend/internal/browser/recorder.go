@@ -50,10 +50,19 @@ func (s *Session) recordingLoop() {
 	defer close(s.recDone)
 	tk := time.NewTicker(time.Second / recordingFPS)
 	defer tk.Stop()
+	baseCtx, cancelLoop := context.WithCancel(context.Background())
+	defer cancelLoop()
+	go func() {
+		select {
+		case <-s.recStop:
+			cancelLoop()
+		case <-baseCtx.Done():
+		}
+	}()
 	total := 0
-	// 立即采集首帧。只读任务可能在第一个 250 ms 的采样周期内就结束。
+	// 采样首帧；只读任务可能在一帧内结束
 	for s.State() == SessionRunning {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(baseCtx, 2*time.Second)
 		jpg, err := s.CaptureScreenshot(ctx)
 		cancel()
 		if err == nil && len(jpg) > 0 {
@@ -77,14 +86,13 @@ func (s *Session) recordingLoop() {
 	}
 }
 
-// stopRecording 停录制并把帧编码成文件（需在关闭 CDP 之前调用）。
-func (s *Session) stopRecording() {
+// takeRecording 停抓帧并取出帧与起点（不编码）——必须在关 CDP 之前调用。
+func (s *Session) takeRecording() ([][]byte, time.Time, bool) {
 	s.recMu.Lock()
-	stop := s.recStop
-	done := s.recDone
+	stop, done := s.recStop, s.recDone
 	s.recMu.Unlock()
 	if stop == nil {
-		return
+		return nil, time.Time{}, false
 	}
 	close(stop)
 	<-done
@@ -94,21 +102,31 @@ func (s *Session) stopRecording() {
 	started := s.recStart
 	s.recMu.Unlock()
 	if len(frames) == 0 {
-		return
+		return nil, started, false
 	}
-	dir := s.SessionArtifactsDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
-	rec, err := encodeRecording(frames, dir)
-	if err != nil {
-		return
-	}
-	rec.StartedAt = started
-	rec.EndedAt = time.Now()
-	s.recMu.Lock()
-	s.recResult = &rec
-	s.recMu.Unlock()
+	return frames, started, true
+}
+
+// encodeRecordingAsync 后台编码并写入 recResult；返回完成信号。
+func (s *Session) encodeRecordingAsync(frames [][]byte, started time.Time) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dir := s.SessionArtifactsDir()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return
+		}
+		rec, err := encodeRecording(frames, dir)
+		if err != nil {
+			return
+		}
+		rec.StartedAt = started
+		rec.EndedAt = time.Now()
+		s.recMu.Lock()
+		s.recResult = &rec
+		s.recMu.Unlock()
+	}()
+	return done
 }
 
 // Recording 返回已完成的录像（在 Stop 之后有效）。
