@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import RunDuration from '../components/RunDuration'
 import BrowserPreview from '../components/BrowserPreview'
 import useTakeover from '../hooks/useTakeover'
@@ -11,7 +11,7 @@ import { POLLING_STATUSES } from '../constants/runStatus'
 import { isTerminalRun } from '../constants/runControl'
 import './RunDetailPage.css'
 import { runsApi, useGetRunsQuery, useGetRunQuery } from '../api/runsApi'
-import { Button, Space, Divider, Modal } from 'antd'
+import { Button, Space, Divider, Modal, Typography } from 'antd'
 import { Pause, Square, Play, Hand, Undo2} from 'lucide-react'
 
 const actionLabels = { pause: '暂停', resume: '恢复', stop: '停止', takeover: '接管', release: '归还控制权', approve: '批准', reject: '拒绝' }
@@ -47,6 +47,52 @@ export default function RunDetailPage() {
   const takeover = useTakeover({runId, run, refetch, enabled: realControl, stale: Boolean(error)})
   const [isControlling, setIsControlling] = useState(false)
   const [stopTarget, setStopTarget] = useState(null)
+  const informationRef = useRef(null)
+  const followingSteps = useRef(true)
+  const previousSteps = useRef({ runId, count: 0, waitReason: undefined })
+  const [unseenSteps, setUnseenSteps] = useState(0)
+  const stepCount = run?.steps?.length ?? 0
+
+  // 仅当用户在底部时跟随新步骤，查看历史时保留滚动位置。
+  useLayoutEffect(() => {
+    const panel = informationRef.current
+    if (!panel) return
+    const previous = previousSteps.current
+    previousSteps.current = { runId, count: stepCount, waitReason: run?.waitReason }
+    // 审批请求必须可见，不跟随步骤而把审批按钮卷出视野。
+    if (run?.waitReason === 'approval' && previous.waitReason !== 'approval') {
+      panel.scrollTop = 0
+      followingSteps.current = false
+    }
+    if (previous.runId !== runId || stepCount < previous.count) {
+      panel.scrollTop = 0
+      followingSteps.current = panel.scrollHeight - panel.clientHeight <= 32
+      setUnseenSteps(0)
+      return
+    }
+    const added = stepCount - previous.count
+    if (!added) return
+    if (followingSteps.current && run?.waitReason !== 'approval') {
+      panel.scrollTop = panel.scrollHeight
+      setUnseenSteps(0)
+    } else {
+      setUnseenSteps(count => count + added)
+    }
+  }, [runId, stepCount, run?.waitReason])
+
+  function handleInformationScroll(event) {
+    const panel = event.currentTarget
+    followingSteps.current = panel.scrollHeight - panel.clientHeight - panel.scrollTop <= 32
+    if (followingSteps.current) setUnseenSteps(0)
+  }
+
+  function jumpToLatestStep() {
+    const panel = informationRef.current
+    if (!panel) return
+    followingSteps.current = true
+    panel.scrollTop = panel.scrollHeight
+    setUnseenSteps(0)
+  }
   //切换人工接管状态
   function handleToggleControl() {
     setIsControlling(prev => !prev)
@@ -181,7 +227,9 @@ export default function RunDetailPage() {
           waitReason={previewExample === 'current' ? run.waitReason : undefined}
           onDisconnect={previewExample === 'current' && !isMockRun ? refetch : undefined}
           address={previewExample === 'current' ? startUrl : undefined} />
-        <aside className="run-information" aria-label="任务信息">
+        <aside className="run-information" aria-label="任务信息" ref={informationRef}
+          onScroll={handleInformationScroll} tabIndex={0}>
+          <div className="run-information-controls">
           {realControl && waitingApproval && (
             <RunApproval key={JSON.stringify([runId, run.approval?.approvalId])}
               run={run} disabled={Boolean(error) || takeover.busy} />
@@ -212,6 +260,10 @@ export default function RunDetailPage() {
               {isControlling ? '归还控制权（模拟）':'人工接管（模拟）'}
             </Button>
           )}
+          {stepCount > 0 && <Button className="latest-step-button" type="link" block onClick={jumpToLatestStep}>
+            {unseenSteps > 0 ? '有 ' + unseenSteps + ' 个新步骤 · 查看最新' : '定位最新步骤'}
+          </Button>}
+          </div>
           {import.meta.env.DEV && !realControl && (
             <details className="run-information-section approval-demo">
               <summary>审批样例（仅预览）</summary>
@@ -220,7 +272,7 @@ export default function RunDetailPage() {
           )}
           <section className="run-information-section">
             <p className="section-eyebrow">任务</p>
-            <h2>{goal}</h2>
+            <Typography.Title level={2} ellipsis={{ rows: 2, expandable: 'collapsible', symbol: expanded => expanded ? '收起' : '展开' }}>{goal}</Typography.Title>
             <dl className="run-metadata">
               <dt>运行编号</dt><dd>{run.runId}</dd>
               {!isMockRun && 
@@ -229,13 +281,22 @@ export default function RunDetailPage() {
                   <dd><Link to={`/evaluation?runId=${encodeURIComponent(runId)}`}>查看本次测评</Link></dd>
                 </>
               }
-              <dt>起始地址</dt><dd>{startUrl || '未记录'}</dd>
+              <dt>起始地址</dt><dd><Typography.Text copyable={Boolean(startUrl)} ellipsis={{ tooltip: startUrl || '未记录' }}>{startUrl || '未记录'}</Typography.Text></dd>
             </dl>
           </section>
           <section className="run-information-section">
             <h3>执行进度</h3>
             {/* 暂无总步数时不伪造百分比。 */}
-            {run.steps.length === 0 ? <div className="steps-empty"><span className="waiting-dot" /><p>暂无执行步骤</p></div> : <ol className="step-list">{run.steps.map(step => <li key={step.step}><strong>{step.summary || step.action}</strong><small>步骤 {step.step} · {step.status}</small></li>)}</ol>}
+            {stepCount === 0 ? <div className="steps-empty"><span className="waiting-dot" /><p>暂无执行步骤</p></div> : (
+              <ol className="step-list">{run.steps.map((step, index) => (
+                <li key={step.step} className={index === stepCount - 1 ? 'step-latest' : undefined}>
+                  <Typography.Paragraph ellipsis={{ rows: 2, expandable: 'collapsible', symbol: expanded => expanded ? '收起' : '展开' }}>
+                    {step.summary || step.action}
+                  </Typography.Paragraph>
+                  <small>步骤 {step.step} · {step.status}{index === stepCount - 1 ? ' · 最新' : ''}</small>
+                </li>
+              ))}</ol>
+            )}
           </section>
           {isMockRun && import.meta.env.DEV && <section className="run-information-section preview-samples">
         <label htmlFor="preview-example">联调样例 · 预览状态</label>
