@@ -26,6 +26,11 @@
 }
 
 /* 任务标题 */
+.run-heading-info > :not(h1),
+.run-heading > .ant-space {
+  flex-shrink: 0;
+}
+
 .run-heading-info h1 {
   min-width: 0;
   overflow: hidden;
@@ -62,7 +67,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 310px;
   gap: 14px;
-  align-items: stretch;
+  align-items: start;
 }
 
 .run-information {
@@ -70,6 +75,37 @@
   background: #fffdfa;
   border: 1px solid var(--border);
   border-radius: 8px;
+  max-height: max(300px, calc(100svh - 190px));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+
+.run-information-controls {
+  background: #fffdfa;
+  border-bottom: 1px solid var(--border);
+}
+
+.run-information-controls:empty {
+  display: none;
+}
+
+/* 审批表单较长时仍能滚动；普通接管按钮保留在可视区域。 */
+.run-information-controls:not(:has([aria-label="人工审批"])) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.run-information-controls > section[aria-label="人工接管"] {
+  padding: 12px;
+}
+
+.latest-step-button {
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
 }
 
 .run-information-section {
@@ -89,6 +125,26 @@
 .run-information h2 {
   font-size: 16px;
   overflow-wrap: anywhere;
+}
+
+.run-information h2.ant-typography,
+.step-list .ant-typography {
+  margin-bottom: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.run-metadata dd > .ant-typography {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.step-list .step-latest {
+  color: var(--accent);
+}
+
+.step-list .step-latest .ant-typography {
+  color: inherit;
 }
 
 /* 长任务编号和地址允许换行 */
@@ -177,6 +233,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .run-information {
+    max-height: min(70svh, 640px);
+  }
+
 }
 
 /* 手机端缩小内边距和标题 */
@@ -189,6 +249,16 @@
 
   .run-heading {
     align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .run-heading-info {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .run-heading-info h1 {
+    max-width: 100%;
   }
 
   .run-heading h1 {

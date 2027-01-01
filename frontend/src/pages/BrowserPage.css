@@ -142,6 +142,10 @@
 {
   padding: 20px;
   overflow-wrap: anywhere;
+  max-height: max(300px, calc(100svh - 120px));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
 }
 
 .session-details h2
@@ -155,6 +159,9 @@
 {
   margin: 8px 0 20px;
   font-size: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .session-details dl

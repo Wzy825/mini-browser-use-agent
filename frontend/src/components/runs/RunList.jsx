@@ -155,8 +155,8 @@ export default function RunList({ onCreate }) {
             {paginatedRuns.map(run => (
               <tr key={run.runId}>
                 <td>
-                  <strong>{run.title || run.goal || '浏览器任务'}</strong>
-                  <small>{run.title ? run.goal : run.startUrl || run.runId}</small>
+                  <strong title={run.title || run.goal || '浏览器任务'}>{run.title || run.goal || '浏览器任务'}</strong>
+                  <small title={run.title ? run.goal : run.startUrl || run.runId}>{run.title ? run.goal : run.startUrl || run.runId}</small>
                 </td>
                 <td>
                   <RunStatusBadge status={run.status} />

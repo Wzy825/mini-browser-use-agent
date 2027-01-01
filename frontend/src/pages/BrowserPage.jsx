@@ -158,7 +158,7 @@ export default function BrowserPage() {
       render: (_, row) => (
         <div className="session-name">
           <Globe size={21} />
-          <div><strong>{row.name}</strong><small title={row.sessionId}>{row.sessionId}</small></div>
+          <div><strong title={row.name}>{row.name}</strong><small title={row.sessionId}>{row.sessionId}</small></div>
         </div>
       ),
     },
@@ -228,7 +228,7 @@ export default function BrowserPage() {
       <aside className="session-details">
         <h2>浏览器会话详情</h2>
         {active && <>
-          <h3>{active.name}</h3>
+          <h3 title={active.name}>{active.name}</h3>
           <dl>
             <dt>运行状态</dt><dd><Status status={active.status} /></dd>
             <dt>会话 ID</dt><dd>{active.sessionId}</dd>

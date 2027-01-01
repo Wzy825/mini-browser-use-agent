@@ -76,6 +76,8 @@
 .task-table
 {
   width: 100%;
+  min-width: 830px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -103,9 +105,26 @@
 
 .task-table td:first-child
 {
-  min-width: 150px;
-  max-width: 300px;
+  min-width: 0;
+}
+
+.task-table th:nth-child(2) { width: 104px; }
+.task-table th:nth-child(3) { width: 110px; }
+.task-table th:nth-child(4) { width: 100px; }
+.task-table th:nth-child(5) { width: 94px; }
+.task-table th:nth-child(6) { width: 90px; }
+.task-table th:nth-child(7) { width: 126px; }
+
+.task-table td:not(:last-child)
+{
   overflow-wrap: anywhere;
+}
+
+.task-table td:first-child :is(strong, small)
+{
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .task-table strong
