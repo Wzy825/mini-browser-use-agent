@@ -62,7 +62,7 @@ React 任务详情页 `/runs/:runId` 和浏览器管理页 `/browsers` 共用 `B
 | 启动中 | `status: "pending"`，`session: null` 或会话仍处于 `starting`，`steps: []` | 显示启动中，继续查同一个运行。 |
 | 会话就绪 | `session.status: "ready"`，含 `sessionId` 与 `previewUrl` | 预览组件建立连接。任务是否运行由顶层 `status` 决定。 |
 | 启动失败 | `status: "failed"`，错误包含 `BROWSER_START_TIMEOUT` 等代码及用户提示。若已分配会话，可保留会话编号并标失败。 | 显示失败原因，停止等待预览。 |
-| 任务结束 | `succeeded` 时提供 `result`，`failed` 时提供 `error`，保留执行步骤。 | 展示结果或失败细节。 |
+| 任务结束 | 都会提供result和step，result当中还会包括这finalanser给用户一个结果 | 展示结果或失败细节。 |
 
 ```json
 {
@@ -85,7 +85,7 @@ React 任务详情页 `/runs/:runId` 和浏览器管理页 `/browsers` 共用 `B
 }
 ```
 
-`steps` 无数据时返回空数组，首轮每次返回已记录步骤，按步号升序。同一运行内步号稳定。示例终态结果为 `"result":{"title":"销售概览"}`。前端首轮拟每 1 秒查询一次，避免请求重叠，切换页面或任务结束时停止。刷新时从 URL 读取原运行编号重新查询。预览断线后仍可查询任务状态。
+`steps` 无数据时返回空数组，首轮每次返回已记录步骤，按步号升序。同一运行内步号稳定。示例终态结果为 `"result":{"title":"销售概览" "finalAnser":"用户需要的结果"}`。前端首轮拟每 1 秒查询一次，避免请求重叠，切换页面或任务结束时停止。刷新时从 URL 读取原运行编号重新查询。预览断线后仍可查询任务状态。
 
 ### 任务控制与审批
 
